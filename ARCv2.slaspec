@@ -675,12 +675,13 @@ define context contextreg
 
 #In my case noflow attribute did not work, so I had to use this construction: globalset(inst_start, loopEnd)
 :^"loop_end."^instruction is phase=0 & loopEnd=1 & instruction [ phase = 1; loopEnd=0; globalset(inst_start, loopEnd);] {
-  if (pcl != LP_END) goto <end_loop>;
+  # ARCv2 zero-overhead loop end: loop only while LP_COUNT > 1, otherwise LP_COUNT becomes 0 and execution continues
+  if (LP_END != inst_start) goto <end_loop>;
+  if (r60_lp_count <= 1) goto <last_iteration>;
   r60_lp_count = r60_lp_count - 1;
-  if (r60_lp_count == 0) goto <end_loop>;
-  # Load LP_START
-  pcl = LP_START;
-  goto [pcl];
+  goto [LP_START];
+<last_iteration>
+  r60_lp_count = 0;
 <end_loop>
   build instruction;
 }
@@ -1659,7 +1660,7 @@ f32_C_U6_S12_src_for_jump: value  				    is f32_gen4_dop_S_6_11 	& f32_gen4_dop
 
 
 f32_gen4_lp_U7_S13: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bits_22_23=0b10        [ value = (inst_start & ~3) + (f32_gen4_dop_S_6_11 << 7) + (f32_gen4_dop_S_5_0<<1);]     { export *[ram]:4 value; }
-f32_gen4_lp_U7_S13: value is f32_gen4_dop_U6 & (f32_bits_22_23=0b11 | f32_bits_22_23=0b01)         [ value = (inst_start & ~3) + f32_gen4_dop_U6<<1;]                    						        { export *[ram]:4 value; }
+f32_gen4_lp_U7_S13: value is f32_gen4_dop_U6 & (f32_bits_22_23=0b11 | f32_bits_22_23=0b01)         [ value = (inst_start & ~3) + (f32_gen4_dop_U6 << 1);]                    						        { export *[ram]:4 value; }
 
 f32_gen4_dbnz_S13: 	value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0             [ value = (inst_start & ~3) + (f32_gen4_dop_S_6_11 << 7) + (f32_gen4_dop_S_5_0<<1);]                      { export *[ram]:4 value; }
 
@@ -1927,8 +1928,8 @@ with : F16_MAJOR_OPCODE=$(F16_GEN_OP) {
     f16_b = f16_b_cp & f16_c;
   }
 
-  :add_s f16_b, f16_c             is f16_gen_op_U=0b11011 & f16_b & f16_c { 
-    f16_b = f16_b + f16_c;
+  :asl_s f16_b, f16_c             is f16_gen_op_U=0b11011 & f16_b & f16_c { 
+    f16_b = f16_c + f16_c;   # GEN_OP 11011 is ASL_S b,c (b = c << 1; binutils arc-tbl.h 0x781B), not ADD_S b,b,c
   }
 
   :asl_s f16_b, f16_b_cp, f16_c   is f16_gen_op_U=0b11000 & f16_b & f16_b_cp & f16_c { 
@@ -2147,7 +2148,7 @@ with : F16_MAJOR_OPCODE=$(F16_LD_ADD_SUB) {
   }
 
   :ld_s.as f16_a, [f16_b, f16_c]                    is f16_a & f16_G=0b00 & f16_b & f16_c { 
-    local addr:4 = f16_b+f16_c;
+    local addr:4 = f16_b + (f16_c << 2);   # .as: index scaled by the access size
     f16_a = *[ram]:4 addr;
   } 
 
@@ -2280,7 +2281,7 @@ f16_op_hreg_S: "-0x1" is f16_op_hreg_u3=7 { export 0xffffffff:4; }
   
   UPDATE_FLAGS_ZN(dest);
   
-  C = (dest s< 0:4);
+  C = (f16_b < f16_op_hreg_H_h);
   V = sborrow(f16_b, f16_op_hreg_H_h);
 }
 
@@ -2289,7 +2290,7 @@ f16_op_hreg_S: "-0x1" is f16_op_hreg_u3=7 { export 0xffffffff:4; }
   
   UPDATE_FLAGS_ZN(dest);
   
-  C = (dest s< 0:4);
+  C = (f16_b < limm);
   V = sborrow(f16_b, limm);
 }
 
@@ -2298,7 +2299,7 @@ f16_op_hreg_S: "-0x1" is f16_op_hreg_u3=7 { export 0xffffffff:4; }
   
   UPDATE_FLAGS_ZN(dest);
   
-  C = (dest s< 0:4);
+  C = (f16_op_hreg_H_h < f16_op_hreg_S);
   V = sborrow(f16_op_hreg_H_h, f16_op_hreg_S);
 }
 
@@ -2307,7 +2308,7 @@ f16_op_hreg_S: "-0x1" is f16_op_hreg_u3=7 { export 0xffffffff:4; }
   
   UPDATE_FLAGS_ZN(dest);
   
-  C = (dest s< 0:4);
+  C = (limm < f16_op_hreg_S);
   V = sborrow(limm, f16_op_hreg_S);
 }
 
@@ -2537,7 +2538,7 @@ with : F16_MAJOR_OPCODE=$(F16_OP_IMM) {
     local dest:4 = f16_b - f16_op_imm_U;
 
     UPDATE_FLAGS_ZN(dest);
-    C = (dest s< 0:4);
+    C = (f16_b < f16_op_imm_U);
     V = sborrow(f16_b, f16_op_imm_U);
   }
 }
@@ -3087,13 +3088,15 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 }
 
 :abs.f f32_B_dst, f32_C_U6_src                       is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001001 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_dst & f32_bit_F=0b1) ... & f32_C_U6_src {
-  local acond:1 = (f32_C_U6_src s< 0:4);
-  f32_B_dst = f32_B_dst*zext(acond == 0:1)-f32_C_U6_src*zext(acond != 0:1);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  local acond:1 = (opc s< 0:4);
+  f32_B_dst = f32_B_dst*zext(acond == 0:1)-opc*zext(acond != 0:1);
   
   Z = (f32_B_dst == 0:4);
-  N = (f32_C_U6_src == 0x80000000:4);
-  C = (f32_C_U6_src s< 0:4);
-  V = (f32_C_U6_src == 0x80000000:4);
+  N = (opc == 0x80000000:4);
+  C = (opc s< 0:4);
+  V = (opc == 0x80000000:4);
 }
 
 :abs f32_B_dst, f32_C_U6_src                       is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001001 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_B_dst & f32_bit_F=0b0) ... & f32_C_U6_src {
@@ -3145,16 +3148,20 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
 :adc^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  local cin:1 = C;
   
-  f32_A_B_dst = f32_B_src + f32_C_U6_S12_src + zext(C);
+  f32_A_B_dst = opb + opc + zext(cin);
     
   local sign_a:1 = (f32_A_B_dst s< 0:4); 
-  local sign_b:1 = (f32_B_src s< 0:4);
-  local sign_c:1 = (f32_C_U6_S12_src s< 0:4);
+  local sign_b:1 = (opb s< 0:4);
+  local sign_c:1 = (opc s< 0:4);
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
 
-  C = carry(f32_B_src, f32_C_U6_S12_src) || carry(f32_B_src + f32_C_U6_S12_src, zext(C));
+  C = carry(opb, opc) || carry(opb + opc, zext(cin));
   V = (sign_b == sign_c) && (sign_a != sign_b);
 }
 
@@ -3189,11 +3196,14 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
 :add^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  f32_A_B_dst = f32_B_src + f32_C_U6_S12_src;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  f32_A_B_dst = opb + opc;
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = carry(f32_B_src, f32_C_U6_S12_src);
-  V = scarry(f32_B_src, f32_C_U6_S12_src);  
+  C = carry(opb, opc);
+  V = scarry(opb, opc);  
 }
 
 :add^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000000  & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -3222,12 +3232,15 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
 :add1^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010100 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  local shift:4 = f32_C_U6_S12_src << 1;
-  f32_A_B_dst  = f32_B_src + shift;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  local shift:4 = opc << 1;
+  f32_A_B_dst  = opb + shift;
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = carry(f32_B_src, shift);
-  V = scarry(f32_B_src, shift);
+  C = carry(opb, shift);
+  V = scarry(opb, shift);
 }
 
 
@@ -3259,12 +3272,15 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
 :add2^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010101 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  local shift:4 = f32_C_U6_S12_src << 2;
-  f32_A_B_dst = f32_B_src + shift;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  local shift:4 = opc << 2;
+  f32_A_B_dst = opb + shift;
 
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = carry(f32_B_src, shift);
-  V = scarry(f32_B_src, shift);
+  C = carry(opb, shift);
+  V = scarry(opb, shift);
 }
 
 :add2^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010101 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -3295,12 +3311,15 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
 :add3^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010110 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  local shift:4 = f32_C_U6_S12_src << 3;
-  f32_A_B_dst = f32_B_src + shift;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  local shift:4 = opc << 3;
+  f32_A_B_dst = opb + shift;
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = carry(f32_B_src, shift);
-  V = scarry(f32_B_src, shift);
+  C = carry(opb, shift);
+  V = scarry(opb, shift);
 }
 
 :add3^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010110 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -3394,11 +3413,13 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :asl.f f32_B_dst, f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000000 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = f32_C_U6_src << 1;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = opc << 1;
 
   UPDATE_FLAGS_ZN(f32_B_dst); 
-  C = carry(f32_C_U6_src, f32_C_U6_src);
-  V = scarry(f32_C_U6_src, f32_C_U6_src); 
+  C = carry(opc, opc);
+  V = scarry(opc, opc); 
 }
 
 :asl^f32_bit_F f32_B_dst, f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000000 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -3420,10 +3441,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :asr.f f32_B_dst, f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000001 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = f32_C_U6_src s>> 1;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = opc s>> 1;
 
   UPDATE_FLAGS_ZN(f32_B_dst); 
-  C = (f32_C_U6_src:1) & 1:1; 
+  C = (opc:1) & 1:1; 
 }
 
 :asr^f32_bit_F f32_B_dst, f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000001 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -3833,8 +3856,13 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # LP     u7  00100RRR01101000 RRRRuuuuuuRRRRRR
 # LP     s13 00100RRR10101000 RRRRssssssSSSSSS
 
-:lp^f32_cc f32_gen4_lp_U7_S13  is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101000 & f32_gen4_lp_U7_S13 & f32_cc [ loopEnd = 1; globalset(f32_gen4_lp_U7_S13, loopEnd); ] {
-  build f32_cc;
+:lp^f32_ccv f32_gen4_lp_U7_S13  is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101000 & f32_gen4_lp_U7_S13 & f32_ccv [ loopEnd = 1; globalset(f32_gen4_lp_U7_S13, loopEnd); ] {
+  # LPcc: when the condition is false the loop body is skipped: jump to the loop end, LP_START/LP_END unchanged.
+  local cond:1 = f32_ccv;
+  if (cond != 0:1) goto <enter>;
+  local skip:4 = &f32_gen4_lp_U7_S13;
+  goto [skip];
+<enter>
   LP_START = inst_next;
   LP_END = &f32_gen4_lp_U7_S13;
 }
@@ -3867,10 +3895,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :lsr.f f32_B_dst, [f32_C_U6_src]              is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000010 & f32_B_dst & f32_bit_F=0b1) ... & f32_C_U6_src{
-  f32_B_dst = f32_C_U6_src >> 1;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = opc >> 1;
   
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = (f32_C_U6_src[0,1] == 1:1);
+  C = (opc[0,1] == 1:1);
 }
 
 :lsr^f32_bit_F f32_B_dst, [f32_C_U6_src]              is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000010 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_B_dst & f32_bit_F) ... & f32_C_U6_src{
@@ -3897,16 +3927,19 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :max^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local acond:1 = (f32_C_U6_S12_src s>= f32_B_src);
-  local dest:4 = f32_B_src*zext(acond == 0:1)+f32_C_U6_S12_src*zext(acond != 0:1);
-  local alu:4 = f32_B_src - f32_C_U6_S12_src;
+  local acond:1 = (opc s>= opb);
+  local dest:4 = opb*zext(acond == 0:1)+opc*zext(acond != 0:1);
+  local alu:4 = opb - opc;
   
   f32_A_B_dst = dest;
 
   UPDATE_FLAGS_ZN(alu);  
   C = acond;
-  V = sborrow(f32_B_src, f32_C_U6_S12_src); 
+  V = sborrow(opb, opc); 
 }
 
 :max^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -3939,16 +3972,19 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 :min^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local acond:1 = (f32_C_U6_S12_src s<= f32_B_src);
-  local dest:4 = f32_B_src*zext(acond == 0:1)+f32_C_U6_S12_src*zext(acond != 0:1);
-  local alu:4 = f32_B_src - f32_C_U6_S12_src;
+  local acond:1 = (opc s<= opb);
+  local dest:4 = opb*zext(acond == 0:1)+opc*zext(acond != 0:1);
+  local alu:4 = opb - opc;
   
   f32_A_B_dst = dest;
 
   UPDATE_FLAGS_ZN(alu);    
   C = acond;
-  V = sborrow(f32_B_src, f32_C_U6_S12_src);
+  V = sborrow(opb, opc);
 }
 
 :min^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001001 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4007,9 +4043,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :mpy^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011010 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local val_b:8 = sext(f32_B_src);
-  local val_c:8 = sext(f32_C_U6_S12_src);
+  local val_b:8 = sext(opb);
+  local val_c:8 = sext(opc);
 
   local mult:8  = val_b * val_c;
 
@@ -4054,9 +4093,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :mpym^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011011 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local val_b:8 = sext(f32_B_src);
-  local val_c:8 = sext(f32_C_U6_S12_src);
+  local val_b:8 = sext(opb);
+  local val_c:8 = sext(opc);
 
   local mult:8  = (val_b * val_c);
   
@@ -4101,9 +4143,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :mpymu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local val_b:8 = zext(f32_B_src);
-  local val_c:8 = zext(f32_C_U6_S12_src);
+  local val_b:8 = zext(opb);
+  local val_c:8 = zext(opc);
 
   local mult:8  = (val_b * val_c);
   
@@ -4148,9 +4193,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :mpyu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011101 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local val_b:8 = zext(f32_B_src);
-  local val_c:8 = zext(f32_C_U6_S12_src);
+  local val_b:8 = zext(opb);
+  local val_c:8 = zext(opc);
 
   local mult:8  = (val_b * val_c);
 
@@ -4195,9 +4243,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :mpyuw^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011111 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local val_b:4 = zext(f32_B_src:2);
-  local val_c:4 = zext(f32_C_U6_S12_src:2);
+  local val_b:4 = zext(opb:2);
+  local val_c:4 = zext(opc:2);
 
   local mult:4  = (val_b * val_c);
   
@@ -4242,16 +4293,19 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :mpyw^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local val_b:4 = sext(f32_B_src:2);
-  local val_c:4 = sext(f32_C_U6_S12_src:2);
+  local val_b:4 = sext(opb:2);
+  local val_c:4 = sext(opc:2);
 
   local mult:4  = (val_b * val_c);
 
   f32_A_B_dst = mult;
 
   UPDATE_FLAGS_ZN(mult);
-  V = sborrow(f32_B_src, f32_C_U6_S12_src); 
+  V = sborrow(opb, opc); 
 }
 
 :mpyw^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011110 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4273,18 +4327,20 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # RSUB<.f>     a,b,u6   00100bbb01001110FBBBuuuuuuAAAAAA
 # NEG and RSUB with U=0 are the same commands
 
-:neg^f32_cc f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & f32_bit_F=0b0 & f32_A_B_dst & f32_cc) ... & f32_B_src{
+:neg^f32_cc f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1)) & f32_bit_F=0b0 & f32_A_B_dst & f32_cc) ... & f32_B_src{
   build f32_cc;
   f32_A_B_dst = 0 - f32_B_src;
 }
 
-:neg^f32_cc^".f" f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & f32_bit_F=0b1 & f32_A_B_dst & f32_cc) ... & f32_B_src{
+:neg^f32_cc^".f" f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1)) & f32_bit_F=0b1 & f32_A_B_dst & f32_cc) ... & f32_B_src{
   build f32_cc;
-  f32_A_B_dst = 0 - f32_B_src;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  f32_A_B_dst = 0 - opb;
 
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = f32_A_B_dst s< 0;
-  V = sborrow(0, f32_B_src);
+  C = (opb != 0);
+  V = sborrow(0, opb);
 }
 
 :neg^f32_bit_F^f32_cc f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_A_B_dst & f32_cc) ... & f32_B_src{
@@ -4293,7 +4349,7 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   
   if (f32_bit_F == 0:1) goto inst_next;
   UPDATE_FLAGS_ZN(dest);
-  C = dest s< 0;
+  C = (f32_B_src != 0);
   V = sborrow(0, f32_B_src);
 }
 
@@ -4356,8 +4412,8 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   local dest:4 = f32_C_U6_S12_src - f32_B_dst;
   
   UPDATE_FLAGS_ZN(dest); 
-  C = f32_B_dst < f32_C_U6_S12_src;
-  V = sborrow(f32_B_dst, f32_C_U6_S12_src);
+  C = f32_C_U6_S12_src < f32_B_dst;
+  V = sborrow(f32_C_U6_S12_src, f32_B_dst);
 }
 
 # --------------------------------------------- RLC ---------------------------------------------
@@ -4369,10 +4425,13 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :rlc.f f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001011 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = (f32_C_U6_src << 1) | zext(C);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  local cin:1 = C;
+  f32_B_dst = (opc << 1) | zext(cin);
   
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src s< 0;
+  C = opc s< 0;
 }
 
 :rlc^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001011 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -4392,10 +4451,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :rol.f f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001101 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = (f32_C_U6_src << 1) | (f32_C_U6_src >> 31);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = (opc << 1) | (opc >> 31);
   
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src s< 0;
+  C = opc s< 0;
 }
 
 :rol^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001101 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -4415,10 +4476,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :ror.f f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000011 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = (f32_C_U6_src >> 1) | (f32_C_U6_src << 31);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = (opc >> 1) | (opc << 31);
     
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src:1 & 1:1;   
+  C = opc:1 & 1:1;   
 }
 
 :ror^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000011 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -4438,10 +4501,13 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :rrc.f f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000100 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = (f32_C_U6_src >> 1) | (zext(C) << 31);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  local cin:1 = C;
+  f32_B_dst = (opc >> 1) | (zext(cin) << 31);
 
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src:1 & 1:1;
+  C = opc:1 & 1:1;
 }
 
 :rrc^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000100 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -4466,12 +4532,15 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :rsub^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  f32_A_B_dst = f32_C_U6_S12_src - f32_B_src;
+  f32_A_B_dst = opc - opb;
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
-  C = f32_B_src < f32_C_U6_S12_src;
-  V = sborrow(f32_B_src, f32_C_U6_S12_src);
+  C = opc < opb;
+  V = sborrow(opc, opb);
 }
 
 :rsub^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4481,8 +4550,8 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
   if (f32_bit_F == 0:1) goto inst_next;
   UPDATE_FLAGS_ZN(dest);  
-  C = f32_B_src < f32_C_U6_S12_src;
-  V = sborrow(f32_B_src, f32_C_U6_S12_src);
+  C = f32_C_U6_S12_src < f32_B_src;
+  V = sborrow(f32_C_U6_S12_src, f32_B_src);
 }
 
 # --------------------------------------------- RTIE ---------------------------------------------
@@ -4501,28 +4570,32 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 :sbc^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000011 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
   
-  f32_A_B_dst = (f32_C_U6_S12_src - f32_B_src) - zext(C);
+  f32_A_B_dst = (f32_B_src - f32_C_U6_S12_src) - zext(C);
 }
 
 :sbc^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000011 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  local cin:1 = C;
   
-  f32_A_B_dst = (f32_C_U6_S12_src - f32_B_src) - zext(C);
+  f32_A_B_dst = (opb - opc) - zext(cin);
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
-  C = (f32_B_src < f32_C_U6_S12_src) | ((f32_C_U6_S12_src - f32_B_src) < zext(C));
-  V = sborrow(f32_B_src, f32_C_U6_S12_src) | sborrow((f32_C_U6_S12_src - f32_B_src), zext(C));
+  C = (opb < opc) | ((opb - opc) < zext(cin));
+  V = sborrow(opb, opc) | sborrow((opb - opc), zext(cin));
 }
 
 :sbc^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000011 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
   
-  local dest:4 = (f32_C_U6_S12_src - f32_B_src) - zext(C);
+  local dest:4 = (f32_B_src - f32_C_U6_S12_src) - zext(C);
   
   if (f32_bit_F == 0:1) goto inst_next;
   UPDATE_FLAGS_ZN(dest);  
-  C = (f32_B_src < f32_C_U6_S12_src) | ((f32_C_U6_S12_src - f32_B_src) < zext(C));
-  V = sborrow(f32_B_src, f32_C_U6_S12_src) | sborrow((f32_C_U6_S12_src - f32_B_src), zext(C));
+  C = (f32_B_src < f32_C_U6_S12_src) | ((f32_B_src - f32_C_U6_S12_src) < zext(C));
+  V = sborrow(f32_B_src, f32_C_U6_S12_src) | sborrow((f32_B_src - f32_C_U6_S12_src), zext(C));
 }
 
 
@@ -4681,12 +4754,15 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :sub^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000010 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  f32_A_B_dst = f32_B_src - f32_C_U6_S12_src;
+  f32_A_B_dst = opb - opc;
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = f32_B_src < f32_C_U6_S12_src;
-  V = sborrow(f32_B_src, f32_C_U6_S12_src);
+  C = opb < opc;
+  V = sborrow(opb, opc);
 }
 
 :sub^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000010 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4715,12 +4791,15 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :sub1^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010111 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  f32_A_B_dst = f32_B_src - (f32_C_U6_S12_src << 1);
+  f32_A_B_dst = opb - (opc << 1);
 
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = (f32_B_src < (f32_C_U6_S12_src << 1)) 		| carry(f32_C_U6_S12_src, f32_C_U6_S12_src);
-  V = sborrow(f32_B_src, (f32_C_U6_S12_src << 1)) 	| scarry(f32_C_U6_S12_src, f32_C_U6_S12_src);
+  C = (opb < (opc << 1)) 		| carry(opc, opc);
+  V = sborrow(opb, (opc << 1)) 	| scarry(opc, opc);
 }
 
 :sub1^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010111 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4749,12 +4828,15 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :sub2^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  f32_A_B_dst = f32_B_src - (f32_C_U6_S12_src << 2);
+  f32_A_B_dst = opb - (opc << 2);
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = 		 (f32_B_src < (f32_C_U6_S12_src << 2)) 	|  carry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	|  carry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1);
-  V = sborrow(f32_B_src, (f32_C_U6_S12_src << 2)) 	| scarry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	| scarry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1);
+  C = 		 (opb < (opc << 2)) 	|  carry(opc, opc) 	|  carry(opc << 1, opc << 1);
+  V = sborrow(opb, (opc << 2)) 	| scarry(opc, opc) 	| scarry(opc << 1, opc << 1);
 }
 
 :sub2^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4783,12 +4865,15 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :sub3^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  f32_A_B_dst = f32_B_src - (f32_C_U6_S12_src << 2);
+  f32_A_B_dst = opb - (opc << 2);
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
-  C = 		 (f32_B_src < (f32_C_U6_S12_src << 2)) 	|  carry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	|  carry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1)	|  carry(f32_C_U6_S12_src << 2, f32_C_U6_S12_src << 2);
-  V = sborrow(f32_B_src, (f32_C_U6_S12_src << 2)) 	| scarry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	| scarry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1)	| scarry(f32_C_U6_S12_src << 2, f32_C_U6_S12_src << 2);
+  C = 		 (opb < (opc << 2)) 	|  carry(opc, opc) 	|  carry(opc << 1, opc << 1)	|  carry(opc << 2, opc << 2);
+  V = sborrow(opb, (opc << 2)) 	| scarry(opc, opc) 	| scarry(opc << 1, opc << 1)	| scarry(opc << 2, opc << 2);
 }
 
 :sub3^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011001 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4917,7 +5002,10 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :asl^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  f32_A_B_dst = f32_B_src << (f32_C_U6_S12_src & 31);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  f32_A_B_dst = opb << (opc & 31);
   
   UPDATE_FLAGS_ZN(f32_A_B_dst); 
   C = f32_A_B_dst[31,1];
@@ -4946,7 +5034,10 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :asr^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000010 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  f32_A_B_dst = f32_B_src s>> (f32_C_U6_S12_src & 31);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  f32_A_B_dst = opb s>> (opc & 31);
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
   C = f32_A_B_dst[31,1];
@@ -5063,9 +5154,12 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :div^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000100 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  if ((f32_C_U6_S12_src == 0:4) || ((f32_B_src == 0x80000000:4) && f32_C_U6_S12_src == 0xFFFFFFFF:4 )) goto <exception>;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  if ((opc == 0:4) || ((opb == 0x80000000:4) && opc == 0xFFFFFFFF:4 )) goto <exception>;
   
-  f32_A_B_dst = f32_B_src s/ f32_C_U6_S12_src;
+  f32_A_B_dst = opb s/ opc;
 
   UPDATE_FLAGS_ZN(f32_A_B_dst); 
   V = 0;
@@ -5124,9 +5218,12 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :divu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000101 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  if (f32_C_U6_S12_src == 0:4) goto <exception>;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  if (opc == 0:4) goto <exception>;
   
-  f32_A_B_dst = f32_B_src / f32_C_U6_S12_src;
+  f32_A_B_dst = opb / opc;
 
   Z = f32_A_B_dst == 0:4;
   N = 0;  
@@ -5262,14 +5359,17 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :lsr^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
-  local shift:4 = (f32_C_U6_S12_src & 31);
-  f32_A_B_dst = f32_B_src >> shift;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
+  local shift:4 = (opc & 31);
+  f32_A_B_dst = opb >> shift;
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = 0;
   
-  if (f32_C_U6_S12_src == 0:4) goto inst_next;
-  local bit:4 = (f32_B_src >> (shift-1)) & 1:4;
+  if (opc == 0:4) goto inst_next;
+  local bit:4 = (opb >> (shift-1)) & 1:4;
   C = bit:1;
 }
 
@@ -5419,10 +5519,13 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :rem^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001000 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  if ((f32_C_U6_S12_src == 0:4) || ((f32_B_src == 0x80000000:4) && f32_C_U6_S12_src == 0xFFFFFFFF:4 )) goto <exception>;
+  if ((opc == 0:4) || ((opb == 0x80000000:4) && opc == 0xFFFFFFFF:4 )) goto <exception>;
   
-  f32_A_B_dst = f32_B_src s% f32_C_U6_S12_src;
+  f32_A_B_dst = opb s% opc;
   goto inst_next;
 <exception>
 
@@ -5431,10 +5534,13 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :rem^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  if ((f32_C_U6_S12_src == 0:4) || ((f32_B_src == 0x80000000:4) && f32_C_U6_S12_src == 0xFFFFFFFF:4 )) goto <exception>;
+  if ((opc == 0:4) || ((opb == 0x80000000:4) && opc == 0xFFFFFFFF:4 )) goto <exception>;
   
-  f32_A_B_dst = f32_B_src s% f32_C_U6_S12_src;
+  f32_A_B_dst = opb s% opc;
 
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
   V = 0;
@@ -5480,10 +5586,13 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :remu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  if ~((f32_C_U6_S12_src != 0:4) && ((f32_B_src != 0x80000000:4) || f32_C_U6_S12_src != 0xFFFFFFFF:4 )) goto <exception>;
+  if ~((opc != 0:4) && ((opb != 0x80000000:4) || opc != 0xFFFFFFFF:4 )) goto <exception>;
   
-  f32_A_B_dst = f32_B_src % f32_C_U6_S12_src;
+  f32_A_B_dst = opb % opc;
 
   Z = f32_A_B_dst == 0:4;
   N = 0;  
@@ -5520,10 +5629,12 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 }
 
 :rol8.f f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b010000 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = (f32_C_U6_src << 8) | (f32_C_U6_src >> 24);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = (opc << 8) | (opc >> 24);
 
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src s< 0;
+  C = opc s< 0;
 }
 
 :rol8^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b010000 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -5551,15 +5662,18 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 
 :ror^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000011 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opb:4 = f32_B_src;
+  local opc:4 = f32_C_U6_S12_src;
   
-  local shift:4 = (f32_C_U6_S12_src & 31);
-  f32_A_B_dst = (f32_B_src >> shift) | (f32_B_src << (32 - shift));
+  local shift:4 = (opc & 31);
+  f32_A_B_dst = (opb >> shift) | (opb << (32 - shift));
 
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = 0;
   
-  if (f32_C_U6_S12_src == 0:4) goto inst_next;
-  local bit:4 = (f32_B_src >> (shift - 1)) & 1:4;
+  if (opc == 0:4) goto inst_next;
+  local bit:4 = (opb >> (shift - 1)) & 1:4;
   C = bit:1;
 }
 
@@ -5588,10 +5702,12 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 }
 
 :ror8.f f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b010001 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = (f32_C_U6_src >> 8) | (f32_C_U6_src << 24);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = (opc >> 8) | (opc << 24);
   
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src s< 0;
+  C = opc s< 0;
 }
 
 :ror8^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b010001 & f32_gen4_sop_bits_16_21=0b101111  & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -5618,10 +5734,12 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 }
 
 :swap.f f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b000000 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  f32_B_dst = (f32_C_U6_src >> 16) | (f32_C_U6_src << 16);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  f32_B_dst = (opc >> 16) | (opc << 16);
   
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src s< 0;
+  C = opc s< 0;
 }
 
 :swap^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b000000 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
@@ -5642,12 +5760,14 @@ f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32
 }
 
 :swape.f f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b001001 & f32_gen4_sop_bits_16_21=0b101111 & f32_bit_F=0b1 & f32_B_dst) ... & f32_C_U6_src {
-  local ror8:4 = (f32_C_U6_src >> 8) | (f32_C_U6_src << 24);
-  local rol8:4 = (f32_C_U6_src << 8) | (f32_C_U6_src >> 24);
+  # flags are computed from copies of the sources (the destination may alias a source)
+  local opc:4 = f32_C_U6_src;
+  local ror8:4 = (opc >> 8) | (opc << 24);
+  local rol8:4 = (opc << 8) | (opc >> 24);
   f32_B_dst = (ror8 & 0xFF00FF00)  | (rol8 & 0x00FF00FF);
   
   UPDATE_FLAGS_ZN(f32_B_dst);
-  C = f32_C_U6_src s< 0;
+  C = opc s< 0;
 }
 
 

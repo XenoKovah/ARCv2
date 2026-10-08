@@ -20,7 +20,7 @@ from java.io import File
 from ghidra.app.plugin.processors.sleigh import SleighLanguageProvider
 from ghidra.program.model.lang import LanguageID
 from ghidra.program.util import DefaultLanguageService
-from ghidra.pcode.emu import PcodeEmulator, SleighInstructionDecoder
+from ghidra.pcode.emu import DefaultPcodeThread, PcodeEmulator, SleighInstructionDecoder
 from ghidra.pcode.exec import PcodeExecutorStatePiece
 
 LANG_ID = LanguageID("ARCv2:LE:32:default")
@@ -64,6 +64,8 @@ class Machine:
         self.st.setVar(r, JB(int(v & ((1 << (8 * r.getNumBytes())) - 1)).to_bytes(r.getNumBytes(), "little")))
     def set_aux(self, num, v):
         self.emu.getSharedState().setVar(aux.getAddress(num * 4), 4, True, JB(struct.pack("<I", v)))
+    def read_aux(self, num):
+        return struct.unpack("<I", bytes(self.emu.getSharedState().getVar(aux.getAddress(num * 4), 4, True, INSPECT)))[0]
     def pc(self):
         return self.t.getCounter().getOffset()
     def disasm(self, addr):
@@ -189,6 +191,135 @@ m.set("r0", 0x15); m.set("IE", 0); m.set("E", 0)
 m.step(1)
 check("sleep r0 (r0=0x15): IE", m.reg("IE"), 1)
 check("sleep r0 (r0=0x15): E", m.reg("E"), 5)
+
+print("13. CMP_S: C is the unsigned borrow of b - c (was the sign of the difference)")
+#   0x1000 cmp_s r0,0xc ; 0x1002 cmp_s r1,0x2 ; 0x1004 cmp_s r0,r1
+m = Machine(h16(0xE08C) + h16(0xE182) + h16(0x7030))
+listing(m, [0x1000, 0x1002, 0x1004])
+m.set("r0", 0xFFFFFFFF); m.set("r1", 1)
+m.step(1)
+check("cmp_s r0,0xc with r0=0xffffffff: C", m.reg("C"), 0)
+check("cmp_s r0,0xc with r0=0xffffffff: Z", m.reg("Z"), 0)
+check("cmp_s r0,0xc with r0=0xffffffff: N", m.reg("N"), 1)
+m.step(1)
+check("cmp_s r1,0x2 with r1=1: C", m.reg("C"), 1)
+m.set("r1", 0xC)
+m.step(1)
+check("cmp_s r0,r1 with r0=0xffffffff,r1=0xc: C", m.reg("C"), 0)
+
+print("14. RCMP b,c computes c - b")
+m = Machine(w32(0x210D8080))                   # rcmp r1,r2
+listing(m, [0x1000])
+m.set("r1", 0xFFFFFFFF); m.set("r2", 0x7FFFFFFF)
+m.step(1)
+check("rcmp r1,r2 with r1=0xffffffff,r2=0x7fffffff: C (r2 < r1)", m.reg("C"), 1)
+check("rcmp r1,r2: V (0x7fffffff - -1 overflows)", m.reg("V"), 1)
+check("rcmp r1,r2: N", m.reg("N"), 1)
+
+print("15. RSUB a,b,c computes c - b; RSUB a,b,r0 is not NEG")
+#   0x1000 rsub.f r0,r1,r2 ; 0x1004 rsub.f r2,r1,r2 ; 0x1008 rsub r0,r1,r0
+m = Machine(w32(0x210E8080) + w32(0x210E8082) + w32(0x210E0000))
+listing(m, [0x1000, 0x1004, 0x1008])
+m.set("r1", 0xFFFFFFFF); m.set("r2", 0x7FFFFFFF)
+m.step(1)
+check("rsub.f r0,r1,r2 with r1=0xffffffff,r2=0x7fffffff: r0", m.reg("r0"), 0x80000000)
+check("rsub.f r0,r1,r2: C (r2 < r1)", m.reg("C"), 1)
+check("rsub.f r0,r1,r2: V", m.reg("V"), 1)
+m.set("r1", 2); m.set("r2", 3)
+m.step(1)
+check("rsub.f r2,r1,r2 with r1=2,r2=3: r2", m.reg("r2"), 1)
+check("rsub.f r2,r1,r2: C from the original r2", m.reg("C"), 0)
+check("0x1008 decodes as rsub", m.disasm(0x1008).split()[0], "rsub")
+m.set("r0", 5)
+m.step(1)
+check("rsub r0,r1,r0 with r0=5,r1=2: r0", m.reg("r0"), 3)
+
+print("16. SBC a,b,c computes b - c - C")
+#   0x1000 sbc.f r0,r1,r2 ; 0x1004 sbc.f r2,r1,r2
+m = Machine(w32(0x21038080) + w32(0x21038082))
+listing(m, [0x1000, 0x1004])
+m.set("r1", 10); m.set("r2", 3); m.set("C", 1)
+m.step(1)
+check("sbc.f r0,r1,r2 with r1=10,r2=3,C=1: r0", m.reg("r0"), 6)
+check("sbc.f r0,r1,r2: C", m.reg("C"), 0)
+m.set("r1", 0); m.set("r2", 0x7FFFFFFF); m.set("C", 1)
+m.step(1)
+check("sbc.f r2,r1,r2 with r1=0,r2=0x7fffffff,C=1: r2", m.reg("r2"), 0x80000000)
+check("sbc.f r2,r1,r2: C", m.reg("C"), 1)
+check("sbc.f r2,r1,r2: V from the original r2", m.reg("V"), 0)
+check("sbc.f r2,r1,r2: N", m.reg("N"), 1)
+
+print("17. NEG.F b: C is set when the source is not zero")
+m = Machine(w32(0x214E8000) + w32(0x214E8000))  # neg.f r0,r1 (twice)
+listing(m, [0x1000])
+m.set("r1", 0xFFFFFFFF)
+m.step(1)
+check("neg.f r0,r1 with r1=-1: r0", m.reg("r0"), 1)
+check("neg.f r0,r1 with r1=-1: C", m.reg("C"), 1)
+m.set("r1", 0)
+m.step(1)
+check("neg.f r0,r1 with r1=0: C", m.reg("C"), 0)
+check("neg.f r0,r1 with r1=0: Z", m.reg("Z"), 1)
+
+print("18. GEN_OP sub-opcode 11011 is ASL_S b,c (b = c << 1, binutils 0x781B)")
+m = Machine(h16(0x783B))                       # asl_s r0,r1
+listing(m, [0x1000])
+m.set("r0", 0x1234); m.set("r1", 0x40000003)
+m.step(1)
+check("asl_s r0,r1 with r1=0x40000003", m.reg("r0"), 0x80000006)
+
+print("19. LD_S.AS a,[b,c] scales the index by 4")
+m = Machine(h16(0x4940))                       # ld_s.as r0,[r1,r2]
+listing(m, [0x1000])
+m.set("r1", 0x3000); m.set("r2", 3)
+m.write(0x3000, struct.pack("<IIII", 0x11111111, 0x22222222, 0x33333333, 0x44444444))
+m.step(1)
+check("ld_s.as r0,[r1,r2] with r1=0x3000,r2=3 loads 0x300c", m.reg("r0"), 0x44444444)
+
+print("20. ADC.F with the destination aliasing a source: flags use the original operands")
+m = Machine(w32(0x240190C3))                   # adc.f r3,r12,r3
+listing(m, [0x1000])
+m.set("r12", 0xFFFFFFFF); m.set("r3", 1); m.set("C", 0)
+m.step(1)
+check("adc.f r3,r12,r3 with r12=0xffffffff,r3=1: r3", m.reg("r3"), 0)
+check("adc.f r3,r12,r3: C", m.reg("C"), 1)
+check("adc.f r3,r12,r3: Z", m.reg("Z"), 1)
+
+print("21. LPcc u7: target = (PC & ~3) + u7; the loop end tests LP_COUNT (QEMU helper_zol_verify)")
+#   0x1000 nop_s ; 0x1002 lpne 0x100a ; 0x1006 add_s r0,r0,1 ; 0x1008 nop_s ; 0x100a add_s r1,r1,1 ; 0x100c nop_s
+LOOP = h16(0x78E0) + w32(0x20E80162) + h16(0x6801) + h16(0x78E0) + h16(0x6921) + h16(0x78E0)
+m = Machine(LOOP)
+listing(m, [0x1002, 0x1006, 0x1008, 0x100A])
+check("lpne at 0x1002 targets (0x1002 & ~3) + 0xa", m.disasm(0x1002).split()[-1], "0x0000100a")
+m.set("Z", 0)
+m.step(2)
+check("lpne taken (Z=0): next pc", m.pc(), 0x1006)
+check("lpne taken: LP_START", m.read_aux(2), 0x1006)
+check("lpne taken: LP_END", m.read_aux(3), 0x100A)
+m = Machine(LOOP)
+m.set("Z", 1)
+m.step(2)
+check("lpne not taken (Z=1) skips the body to the loop end", m.pc(), 0x100A)
+check("lpne not taken leaves LP_END unchanged", m.read_aux(3), 0)
+m.step(1)
+check("lpne not taken: the instruction at the loop end runs (r1)", m.reg("r1"), 1)
+# LP marks the loop end with globalset(loopEnd=1). PcodeEmulator applies a globalset only to the
+# instruction that runs next (DefaultPcodeThread.getContextAfterCommits), so a whole loop does not
+# iterate in it. The checks below start at the loop end with the context LP commits there.
+lp_ins = m.decoder.decodeInstruction(ram.getAddress(0x1002), m.t.getContext())
+LOOP_END_CTX = DefaultPcodeThread.getContextAfterCommits(lp_ins, 0x100A)
+for lp_end, count, want_pc, want_count, want_r1 in ((0x100A, 3, 0x1006, 2, 0), (0x100A, 1, 0x100C, 0, 1),
+                                                    (0x2000, 3, 0x100C, 3, 1)):
+    m = Machine(LOOP)
+    m.set_aux(2, 0x1006); m.set_aux(3, lp_end); m.set("r60_lp_count", count)
+    m.t.overrideCounter(ram.getAddress(0x100A)); m.t.overrideContext(LOOP_END_CTX)
+    if count == 3 and lp_end == 0x100A:
+        listing(m, [0x100A])
+    m.step(1)
+    what = f"at 0x100a with LP_END={lp_end:#x}, LP_COUNT={count}"
+    check(f"{what}: next pc", m.pc(), want_pc)
+    check(f"{what}: LP_COUNT", m.reg("r60_lp_count"), want_count)
+    check(f"{what}: add_s r1,r1,1 executed", m.reg("r1"), want_r1)
 
 print(f"\n{failures} check(s) failed")
 sys.exit(failures)
