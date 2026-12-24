@@ -660,6 +660,8 @@ define register offset=0x120 size=1 [ IE S US AD RB ES SC DZ L Z N C V U DE AE E
 
 
 define register offset=0x154 size=4 [ contextreg ];
+# Synthetic writable sink for ARC destination code 62, which discards its result.
+define register offset=0x174 size=4 [ zero_dst_sink ];
 # Return target of RTIE (exception/interrupt return), which depends on processor state
 define pcodeop interrupt_return_address;
 
@@ -1580,10 +1582,10 @@ f32_st_offset_S9_aa_zz_src: value 	is f32_st_offset_S_8_8 & f32_st_offset_S_0_7 
 
 
 
-f32_A_dst: value    is f32_A=0b111110     [value=0;]	{ export *[const]:4 value;}
+f32_A_dst: value    is f32_A=0b111110     [value=0;]	{ export zero_dst_sink;}
 f32_A_dst: f32_A    is f32_A              				{ export f32_A; }
 
-f32_B_dst: value        is f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	  [value=0;] { export *[const]:4 value; }
+f32_B_dst: value        is f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	  [value=0;] { export zero_dst_sink; }
 f32_B_dst: f32_B0_b_0_2 is f32_B_3_5=0 & f32_B0_b_0_2                 { export f32_B0_b_0_2; }
 f32_B_dst: f32_B1_b_0_2 is f32_B_3_5=1 & f32_B1_b_0_2                 { export f32_B1_b_0_2; }
 f32_B_dst: f32_B2_b_0_2 is f32_B_3_5=2 & f32_B2_b_0_2                 { export f32_B2_b_0_2; }
@@ -1628,8 +1630,8 @@ f32_gen4_C_aa_zz_src: limm 	is f32_gen4_dop_aa=0b11 & f32_gen4_dop_ZZ=0b11 & f32
 
 
 f32_A_B_dst: f32_A 		  is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A                 									{ export f32_A; } 
-f32_A_B_dst: value 		  is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110				 			[value=0;]		{ export *[const]:4 value;}
-f32_A_B_dst: value        is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	[value=0;]		{ export *[const]:4 value;}
+f32_A_B_dst: value 		  is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110				 			[value=0;]		{ export zero_dst_sink;}
+f32_A_B_dst: value        is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	[value=0;]		{ export zero_dst_sink;}
 f32_A_B_dst: f32_B0_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0 & f32_B0_b_0_2                 				{ export f32_B0_b_0_2; }
 f32_A_B_dst: f32_B1_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=1 & f32_B1_b_0_2                 				{ export f32_B1_b_0_2; }
 f32_A_B_dst: f32_B2_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=2 & f32_B2_b_0_2                 				{ export f32_B2_b_0_2; }
