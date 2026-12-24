@@ -1,0 +1,35 @@
+--- a/ARCv2.slaspec
++++ b/ARCv2.slaspec
+@@ -663,6 +663,8 @@
+ 
+ # EM9304 APEX AES unit: condition code 16 (aes_rdy) is true once a block operation has completed
+ define register offset=0x170 size=1 [ AES_RDY ];
++# Synthetic writable sink for ARC destination code 62, which discards its result.
++define register offset=0x174 size=4 [ zero_dst_sink ];
+ # EM9304 rehosting additions (2026-10-08): userops implemented by the emulator harness
+ define pcodeop interrupt_return_address;     # performs interrupt/exception return bookkeeping, returns new PC
+ define pcodeop wait_for_interrupt;   # SLEEP instruction (emulator stops)
+@@ -1596,10 +1598,10 @@
+ 
+ 
+ 
+-f32_A_dst: value    is f32_A=0b111110     [value=0;]	{ export *[const]:4 value;}
++f32_A_dst: value    is f32_A=0b111110     [value=0;]	{ export zero_dst_sink;}
+ f32_A_dst: f32_A    is f32_A              				{ export f32_A; }
+ 
+-f32_B_dst: value        is f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	  [value=0;] { export *[const]:4 value; }
++f32_B_dst: value        is f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	  [value=0;] { export zero_dst_sink; }
+ f32_B_dst: f32_B0_b_0_2 is f32_B_3_5=0 & f32_B0_b_0_2                 { export f32_B0_b_0_2; }
+ f32_B_dst: f32_B1_b_0_2 is f32_B_3_5=1 & f32_B1_b_0_2                 { export f32_B1_b_0_2; }
+ f32_B_dst: f32_B2_b_0_2 is f32_B_3_5=2 & f32_B2_b_0_2                 { export f32_B2_b_0_2; }
+@@ -1644,8 +1646,8 @@
+ 
+ 
+ f32_A_B_dst: f32_A 		  is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A                 									{ export f32_A; } 
+-f32_A_B_dst: value 		  is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110				 			[value=0;]		{ export *[const]:4 value;}
+-f32_A_B_dst: value        is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	[value=0;]		{ export *[const]:4 value;}
++f32_A_B_dst: value 		  is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110				 			[value=0;]		{ export zero_dst_sink;}
++f32_A_B_dst: value        is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	[value=0;]		{ export zero_dst_sink;}
+ f32_A_B_dst: f32_B0_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0 & f32_B0_b_0_2                 				{ export f32_B0_b_0_2; }
+ f32_A_B_dst: f32_B1_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=1 & f32_B1_b_0_2                 				{ export f32_B1_b_0_2; }
+ f32_A_B_dst: f32_B2_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=2 & f32_B2_b_0_2                 				{ export f32_B2_b_0_2; }
