@@ -1811,24 +1811,6 @@ attach names [ f32_bit_F ] [ "" ".f" ]; #any status flag updates still occur acc
 #	0x0E 		| LS 			| Lower than or same (unsigned) 			| C or Z
 #	0x0F 		| PNZ 			| Positive non-zero 						| /N and /Z
 
-f32_cc: ""  	is f32_bits_22_23=0b00 | f32_bits_22_23=0b01 | f32_bits_22_23=0b10    	  { }
-f32_cc: "al"  	is f32_bits_22_23=0b11 & f32_Q=0                                          { }
-f32_cc: "eq"  	is f32_bits_22_23=0b11 & f32_Q=1                                          { if  (Z == 0) goto inst_next;	}
-f32_cc: "ne"  	is f32_bits_22_23=0b11 & f32_Q=2                                          { if (!Z == 0) goto inst_next;	}
-f32_cc: "p"  	is f32_bits_22_23=0b11 & f32_Q=3                                          { if (!N == 0) goto inst_next;	}
-f32_cc: "n"  	is f32_bits_22_23=0b11 & f32_Q=4                                          { if  (N == 0) goto inst_next;	}
-f32_cc: "lo"  	is f32_bits_22_23=0b11 & f32_Q=5                                          { if  (C == 0) goto inst_next;	}
-f32_cc: "hs"  	is f32_bits_22_23=0b11 & f32_Q=6                                          { if (!C == 0) goto inst_next;	}
-f32_cc: "vs"  	is f32_bits_22_23=0b11 & f32_Q=7                                          { if  (V == 0) goto inst_next;	}
-f32_cc: "vc"  	is f32_bits_22_23=0b11 & f32_Q=8                                          { if (!V == 0) goto inst_next;	}
-f32_cc: "gt"  	is f32_bits_22_23=0b11 & f32_Q=9                                          { if (((N && V && !Z) || (!N && !V && !Z)) == 0)  goto inst_next;	}
-f32_cc: "ge"  	is f32_bits_22_23=0b11 & f32_Q=10                                         { if (((N && V) || (!N && !V))  == 0)             goto inst_next;	}
-f32_cc: "lt"  	is f32_bits_22_23=0b11 & f32_Q=11                                         { if (((N && !V) || (!N && V)) == 0)              goto inst_next;	}
-f32_cc: "le"  	is f32_bits_22_23=0b11 & f32_Q=12                                         { if ((Z || (N && !V) || (!N && V)) == 0)         goto inst_next;	}
-f32_cc: "hi"  	is f32_bits_22_23=0b11 & f32_Q=13                                         { if ((!C && !Z) == 0)                            goto inst_next;	}
-f32_cc: "ls"  	is f32_bits_22_23=0b11 & f32_Q=14                                         { if ((C || Z)   == 0)                            goto inst_next;	}
-f32_cc: "pnz" 	is f32_bits_22_23=0b11 & f32_Q=15                                         { if ((!N && !Z)  == 0)                           goto inst_next;	}
-
 f32_br0_cc: "al"  	is f32_Q=0   { tmp:1 = 1:1; 										export tmp;	}
 f32_br0_cc: "eq"  	is f32_Q=1   { tmp:1 = Z; 											export tmp;	}
 f32_br0_cc: "ne"  	is f32_Q=2   { tmp:1 = !Z; 											export tmp;	}
@@ -1865,6 +1847,11 @@ f32_ccv: "le"  	is f32_bits_22_23=0b11 & f32_Q=12 { tmp:1 = Z || (N && !V) || (!
 f32_ccv: "hi"  	is f32_bits_22_23=0b11 & f32_Q=13 { tmp:1 = !C && !Z; export tmp; }
 f32_ccv: "ls"  	is f32_bits_22_23=0b11 & f32_Q=14 { tmp:1 = C || Z; export tmp; }
 f32_ccv: "pnz" 	is f32_bits_22_23=0b11 & f32_Q=15 { tmp:1 = !N && !Z; export tmp; }
+
+# Export predicates as values. Their consumers skip only the current instruction,
+# so a false condition in a delay slot cannot cancel its enclosing transfer.
+f32_cc: f32_ccv is f32_ccv { export f32_ccv; }
+
 
 ld_f32_gen4_update: "" is (f32_gen4_dop_aa=0b00) ... & f32_B_src & f32_C_src { }
 ld_f32_gen4_update: "" is (f32_gen4_dop_aa=0b11) ... & f32_B_src & f32_C_src { }
@@ -2078,13 +2065,15 @@ with : F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b00000 {
     }
 
     :jeq_s [blink]                    is f16_b=0b100 & blink { 
-      if (!Z) goto inst_next;
+      if (!Z) goto <instruction_done>;
       return [blink];
+    <instruction_done>
     }
 
     :jne_s [blink]                    is f16_b=0b101 & blink { 
-      if (Z) goto inst_next;
+      if (Z) goto <instruction_done>;
       return [blink];
+    <instruction_done>
     }
   }
 
@@ -2159,8 +2148,9 @@ with : F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b00000 {
 } 
 
 :sub_s.ne f16_b, f16_b_cp       is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b00000 & f16_b & f16_b_cp & f16_c=0b110 { 
-  if (Z) goto inst_next;
+  if (Z) goto <instruction_done>;
   f16_b = 0;
+<instruction_done>
 } 
 
 :sub_s.ne f16_b, f16_b_cp, f16_c is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b00010 & f16_b & f16_b_cp & f16_c { 
@@ -2412,11 +2402,15 @@ f16_op_hreg_S: "-0x1" is f16_op_hreg_u3=7 { export 0xffffffff:4; }
 }
 
 :mov_s.ne f16_b, f16_op_hreg_H_h                            is F16_MAJOR_OPCODE=$(F16_OP_HREG) & f16_i = 0b11 & f16_bit2=0b1 & f16_b & f16_op_hreg_H_h {
+  if (Z) goto <instruction_done>;
   f16_b = f16_op_hreg_H_h;
+<instruction_done>
 }
 
 :mov_s.ne f16_b, limm                                       is F16_MAJOR_OPCODE=$(F16_OP_HREG) & f16_i = 0b11 & f16_bit2=0b1 & f16_b & f16_op_hreg_H=0b11 & f16_op_hreg_h=0b110; limm {
+  if (Z) goto <instruction_done>;
   f16_b = limm;
+<instruction_done>
 }
 
 
@@ -2812,17 +2806,19 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
 #BL<.cc><.d> s21 00001sssssssss00 SSSSSSSSSSNQQQQQ
 :bl^f32_br0_cc f32_br1_S21        is F32_MAJOR_OPCODE=$(F32_BR1) & f32_delay_bit=0b0 & f32_bit16=0b0 & f32_bit17=0b0 & f32_br1_S21 & f32_br0_cc {
-  if (f32_br0_cc == 0:1) goto inst_next;
+  if (f32_br0_cc == 0:1) goto <instruction_done>;
   blink = inst_next;
   call f32_br1_S21;
+<instruction_done>
 }
 
 :bl^f32_br0_cc^".d" f32_br1_S21   is F32_MAJOR_OPCODE=$(F32_BR1) & f32_delay_bit=0b1 & f32_bit16=0b0 & f32_bit17=0b0 & f32_br1_S21 & f32_br0_cc {    
   local c:1 = f32_br0_cc;
   delayslot(1);
-  if (c == 0:1) goto inst_next;
+  if (c == 0:1) goto <instruction_done>;
   blink = inst_next;
   call f32_br1_S21;
+<instruction_done>
 }
 
 # --------------------------------------------- BRcc ---------------------------------------------
@@ -3232,13 +3228,14 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 # ADC<.cc><.f> 	b,b,u6 	00100bbb11000001 FBBBuuuuuu1QQQQQ
 
 :adc^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000001 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src + f32_C_U6_S12_src + zext(C);
+<instruction_done>
 }
 
 :adc^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -3254,14 +3251,15 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
   C = carry(opb, opc) || carry(opb + opc, zext(cin));
   V = (sign_b == sign_c) && (sign_a != sign_b);
+<instruction_done>
 }
 
 :adc^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000001  & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src + f32_C_U6_S12_src + zext(C); 
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   local sign_a:1 = (dest s< 0:4); 
   local sign_b:1 = (f32_B_src s< 0:4);
   local sign_c:1 = (f32_C_U6_S12_src s< 0:4);
@@ -3270,6 +3268,7 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 
   C = carry(f32_B_src, f32_C_U6_S12_src) || carry(f32_B_src + f32_C_U6_S12_src, zext(C));
   V = (sign_b == sign_c) && (sign_a != sign_b);
+<instruction_done>
 }
 
 # --------------------------------------------- ADD ---------------------------------------------
@@ -3281,12 +3280,13 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 # ADD<.cc><.f> b,b,u6  00100 bbb 11 000000 FBBBuuuuuu1QQQQQ
 
 :add^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000000 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = f32_B_src + f32_C_U6_S12_src;  
+<instruction_done>
 }
 
 :add^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -3295,16 +3295,18 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = carry(opb, opc);
   V = scarry(opb, opc);  
+<instruction_done>
 }
 
 :add^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src  is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000000  & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src + f32_C_U6_S12_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = carry(f32_B_src, f32_C_U6_S12_src);
   V = scarry(f32_B_src, f32_C_U6_S12_src);  
+<instruction_done>
 }
 
 # --------------------------------------------- ADD1 ---------------------------------------------
@@ -3316,13 +3318,14 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 # ADD1<.cc><.f> b,b,u6  00100 bbb 11 010100 FBBBuuuuuu1QQQQQ
 
 :add1^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010100 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = f32_C_U6_S12_src << 1;
   f32_A_B_dst  = f32_B_src + shift;
+<instruction_done>
 }
 
 :add1^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010100 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -3332,19 +3335,21 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = carry(opb, shift);
   V = scarry(opb, shift);
+<instruction_done>
 }
 
 
 :add1^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010100  & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = f32_C_U6_S12_src << 1;
   local dest:4  = f32_B_src + shift;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = carry(f32_B_src, shift);
   V = scarry(f32_B_src, shift);
   #V = (f32_B_src[31,1] && shift[31,1] && ~dest[31,1]) || (~f32_B_src[31,1] && ~shift[31,1] && dest[31,1]);
+<instruction_done>
 }
 
 # --------------------------------------------- ADD2 ---------------------------------------------
@@ -3356,13 +3361,14 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 # ADD2<.cc><.f> b,b,u6  00100 bbb 11 010101 FBBBuuuuuu1QQQQQ
 
 :add2^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010101 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = f32_C_U6_S12_src << 2;
   f32_A_B_dst = f32_B_src + shift;
+<instruction_done>
 }
 
 :add2^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010101 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -3372,18 +3378,20 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = carry(opb, shift);
   V = scarry(opb, shift);
+<instruction_done>
 }
 
 :add2^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010101 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = f32_C_U6_S12_src << 2;
   local dest:4 = f32_B_src + shift;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = carry(f32_B_src, shift);
   V = scarry(f32_B_src, shift);
   #V = (f32_B_src[31,1] && shift[31,1] && ~dest[31,1]) || (~f32_B_src[31,1] && ~shift[31,1] && dest[31,1]); 
+<instruction_done>
 }
 
 # --------------------------------------------- ADD3 ---------------------------------------------
@@ -3395,13 +3403,14 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 # ADD3<.cc><.f> b,b,u6  00100bbb11 010110 FBBBuuuuuu1QQQQQ
 
 :add3^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010110 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = f32_C_U6_S12_src << 3;
   f32_A_B_dst = f32_B_src + shift;
+<instruction_done>
 }
 
 :add3^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010110 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -3411,18 +3420,20 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = carry(opb, shift);
   V = scarry(opb, shift);
+<instruction_done>
 }
 
 :add3^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010110 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = f32_C_U6_S12_src << 3;
   local dest:4 = f32_B_src + shift;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = carry(f32_B_src, shift);
   V = scarry(f32_B_src, shift);
   #V = (f32_B_src[31,1] && shift[31,1] && ~dest[31,1]) || (~f32_B_src[31,1] && ~shift[31,1] && dest[31,1]); 
+<instruction_done>
 }
 
 # --------------------------------------------- AEX ---------------------------------------------
@@ -3435,10 +3446,11 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 # AEX<.cc> b,[u6]  00100bbb11 100111 RBBBuuuuuu1QQQQQ
 
 :aex^f32_cc f32_B_dst, [f32_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100111 & f32_B_dst & f32_cc) ... & f32_C_U6_S12_src {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	local temp:4 = *[AUX_REGS_BASE]:4 (f32_C_U6_S12_src:4); 
 	*[AUX_REGS_BASE]:4 (f32_C_U6_S12_src:4) = f32_B_dst;
 	f32_B_dst = temp;		
+<instruction_done>
 }
 
 # --------------------------------------------- AND ---------------------------------------------
@@ -3465,9 +3477,10 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 }
 
 :and^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000100 & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src & f32_gen4_and {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   build f32_gen4_and;  
+<instruction_done>
 }
 
 #:and^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000100 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -3516,10 +3529,11 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 :asl^f32_bit_F f32_B_dst, f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000000 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = f32_C_U6_src << 1;
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest); 
   C = carry(f32_C_U6_src, f32_C_U6_src);
   V = scarry(f32_C_U6_src, f32_C_U6_src); 
+<instruction_done>
 }
 
 # --------------------------------------------- ASR ---------------------------------------------
@@ -3543,9 +3557,10 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 :asr^f32_bit_F f32_B_dst, f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000001 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = f32_C_U6_src s>> 1;
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest); 
   C = (f32_C_U6_src:1) & 1:1; 
+<instruction_done>
 }
 
 # --------------------------------------------- BCLR ---------------------------------------------
@@ -3558,20 +3573,22 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 
 :bclr^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010000 & f32_bit_F & f32_cc & f32_A_B_dst & gen4_f32_A_B_dst_ZN) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src & ~(1:4 << f32_C_U6_S12_src[0, 5]);
   
   build gen4_f32_A_B_dst_ZN;  
+<instruction_done>
 }
 
 :bclr^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src & ~(1:4 << f32_C_U6_S12_src[0, 5]);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
+<instruction_done>
 }
 
 # --------------------------------------------- BI ---------------------------------------------
@@ -3590,20 +3607,22 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # BIC<.cc><.f> b,b,u6  00100bbb11 000110 FBBBuuuuuu1QQQQQ
 
 :bic^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000110 & f32_bit_F & f32_cc & f32_A_B_dst & gen4_f32_A_B_dst_ZN) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src & ~f32_C_U6_S12_src;
   
   build gen4_f32_A_B_dst_ZN;
+<instruction_done>
 }
 
 :bic^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000110 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src & ~f32_C_U6_S12_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);   
+<instruction_done>
 }
 
 
@@ -3624,18 +3643,20 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # BMSK<.cc><.f> b,b,u6  00100bbb11 010011 FBBBuuuuuu1QQQQQ
 
 :bmsk^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010011 & f32_bit_F & f32_cc & f32_A_B_dst & gen4_f32_A_B_dst_ZN) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = f32_B_src & ((1:4 << ((f32_C_U6_S12_src & 31) + 1)) - 1);
  
   build gen4_f32_A_B_dst_ZN;
+<instruction_done>
 }
 
 :bmsk^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010011 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src & ((1:4 << ((f32_C_U6_S12_src & 31) + 1)) - 1);
  
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest); 
+<instruction_done>
 }
 
 
@@ -3649,20 +3670,22 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 
 :bmskn^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101100 & f32_bit_F & f32_cc & f32_A_B_dst & gen4_f32_A_B_dst_ZN) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src & ~((1:4 << ((f32_C_U6_S12_src & 31) + 1)) - 1);
   
   build gen4_f32_A_B_dst_ZN; 
+<instruction_done>
 }
 
 :bmskn^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101100 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src & ~((1:4 << ((f32_C_U6_S12_src & 31) + 1)) - 1);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest); 
+<instruction_done>
 }
 
 # --------------------------------------------- BRK ---------------------------------------------
@@ -3684,18 +3707,20 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # BSET<.cc><.f> b,b,u6  00100bbb11 001111 FBBBuuuuuu1QQQQQ
 
 :bset^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001111 & f32_bit_F & f32_cc & f32_A_B_dst & gen4_f32_A_B_dst_ZN) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = f32_B_src | (1:4 << (f32_C_U6_S12_src & 31));
   
   build gen4_f32_A_B_dst_ZN;
+<instruction_done>
 }
 
 :bset^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001111 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src | (1:4 << (f32_C_U6_S12_src & 31));
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
+<instruction_done>
 }
 
 # --------------------------------------------- BTST ---------------------------------------------
@@ -3707,9 +3732,10 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # BTST<.cc> b,u6  00100bbb11 010001 1 BBBuuuuuu1QQQQQ
 
 :btst^f32_cc f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010001 & f32_bit_F=0b1 & f32_cc) ... & f32_B_src & f32_C_U6_S12_src {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	local dest:4 = f32_B_src & (1:4 << (f32_C_U6_S12_src & 31)); 
 	UPDATE_FLAGS_ZN(dest);  	
+<instruction_done>
 }
 
 # --------------------------------------------- BXOR ---------------------------------------------
@@ -3721,19 +3747,21 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # BXOR<.cc><.f> b,b,u6  00100bbb11 010010 FBBBuuuuuu1QQQQQ
 
 :bxor^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010010 & f32_bit_F & f32_cc & f32_A_B_dst & gen4_f32_A_B_dst_ZN) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src ^ (1:4 << (f32_C_U6_S12_src & 31));
  
   build gen4_f32_A_B_dst_ZN;  
+<instruction_done>
 }
 
 :bxor^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010010 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110))  & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src ^ (1:4 << (f32_C_U6_S12_src & 31));
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);   
+<instruction_done>
 }
 
 
@@ -3761,11 +3789,12 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # CMP<.cc> b,u6  00100bbb11 001100 1BBBuuuuuu1QQQQQ
 
 :cmp^f32_cc f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001100 & f32_cc ) ... & f32_B_src & f32_C_U6_S12_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src - f32_C_U6_S12_src; 
   UPDATE_FLAGS_ZN(dest);  
   C = f32_B_src < f32_C_U6_S12_src;
   V = sborrow(f32_B_src, f32_C_U6_S12_src); 	
+<instruction_done>
 }
 
 # --------------------------------------------- DBNZ ---------------------------------------------
@@ -3774,16 +3803,18 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :dbnz f32_B_dst, f32_gen4_dbnz_S13  		is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_B_dst & f32_gen4_dbnz_S13 & f32_gen4_dop_N=0b0 & f32_gen4_dop_i_1_5=0b00110 & f32_bits_22_23=0b10 & f32_bit15=0b0 {
 	f32_B_dst = f32_B_dst - 1;
-	if (f32_B_dst == 0:4) goto inst_next;
+	if (f32_B_dst == 0:4) goto <instruction_done>;
 	goto f32_gen4_dbnz_S13;	
+<instruction_done>
 }
 
 :dbnz".d" f32_B_dst, f32_gen4_dbnz_S13  	is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_B_dst & f32_gen4_dbnz_S13 & f32_gen4_dop_N=0b1 & f32_gen4_dop_i_1_5=0b00110 & f32_bits_22_23=0b10 & f32_bit15=0b0 {
 	f32_B_dst = f32_B_dst - 1;
 	local c:1 = (f32_B_dst == 0:4);
 	delayslot(1);
-	if (c) goto inst_next;
+	if (c) goto <instruction_done>;
 	goto f32_gen4_dbnz_S13;	
+<instruction_done>
 }
 
 # --------------------------------------------- EX ---------------------------------------------
@@ -3838,9 +3869,10 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # FLAG<.cc> u6  00100rrr11101001 0RRRuuuuuu1QQQQQ
 
 :flag^f32_cc f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101001 & f32_bit_F=0b0 & f32_cc ) ... & f32_C_U6_S12_src {
-	build f32_cc;
-	if ~((U == 0) && ((f32_C_U6_S12_src & 1:4) == 1:4)) goto inst_next;
+	if (f32_cc == 0) goto <instruction_done>;
+	if ~((U == 0) && ((f32_C_U6_S12_src & 1:4) == 1:4)) goto <instruction_done>;
 	H = 1;
+<instruction_done>
 }
 
 # --------------------------------------------- J ---------------------------------------------
@@ -3857,29 +3889,33 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # Jcc.D u6  00100 RRR 11 100001 RRRRuuuuuu1QQQQQ
 
 :j^f32_cc     [f32_C_U6_S12_src_for_jump] 	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100000 & f32_cc) ... & f32_C_U6_S12_src_for_jump {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	goto [f32_C_U6_S12_src_for_jump];
+<instruction_done>
 }
 
 :j.d^f32_ccv [f32_C_U6_S12_src_for_jump] 	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100001 & f32_ccv ) ... & f32_C_U6_S12_src_for_jump {
 	local c:1 = f32_ccv;
 	local tgt:4 = f32_C_U6_S12_src_for_jump;
 	delayslot(1);
-	if (c == 0:1) goto inst_next;
+	if (c == 0:1) goto <instruction_done>;
 	goto [tgt];
+<instruction_done>
 }
 
 :j^f32_cc     [f32_C_U6_S12_src_for_jump] 	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100000 & f32_cc & f32_C = 0b011111) ... & f32_C_U6_S12_src_for_jump {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	return [f32_C_U6_S12_src_for_jump];
+<instruction_done>
 }
 
 :j.d^f32_ccv [f32_C_U6_S12_src_for_jump] 	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100001 & f32_ccv & f32_C = 0b011111) ... & f32_C_U6_S12_src_for_jump {
 	local c:1 = f32_ccv;
 	local tgt:4 = f32_C_U6_S12_src_for_jump;
 	delayslot(1);
-	if (c == 0:1) goto inst_next;
+	if (c == 0:1) goto <instruction_done>;
 	return [tgt];
+<instruction_done>
 }
 
 # --------------------------------------------- JL ---------------------------------------------
@@ -3896,18 +3932,20 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # JLcc.D u6  00100RRR11100011 RRRRuuuuuu1QQQQQ
 
 :jl^f32_cc f32_C_U6_S12_src_for_jump    	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100010 & f32_cc ) ... & f32_C_U6_S12_src_for_jump {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	blink = inst_next;
 	call [f32_C_U6_S12_src_for_jump];
+<instruction_done>
 }
 
 :jl.d^f32_ccv f32_C_U6_S12_src_for_jump 	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100011 & f32_ccv ) ... & f32_C_U6_S12_src_for_jump {
 	local c:1 = f32_ccv;
 	local tgt:4 = f32_C_U6_S12_src_for_jump;
 	delayslot(1);
-	if (c == 0:1) goto inst_next;
+	if (c == 0:1) goto <instruction_done>;
 	blink = inst_next;
 	call [tgt];
+<instruction_done>
 }
 
 # --------------------------------------------- KFLAG ---------------------------------------------
@@ -3918,9 +3956,10 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # KFLAG<.cc> u6  00100RRR11101001 1RRRuuuuuu1QQQQQ
 
 :kflag^f32_cc f32_C_U6_S12_src    	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101001 & f32_bit_F=0b1 & f32_cc ) ... & f32_C_U6_S12_src {
-  build f32_cc;
-  if ~((U == 0) && ((f32_C_U6_S12_src & 1:4) == 1:4)) goto inst_next;
+  if (f32_cc == 0) goto <instruction_done>;
+  if ~((U == 0) && ((f32_C_U6_S12_src & 1:4) == 1:4)) goto <instruction_done>;
   H = 1;
+<instruction_done>
 }
 
 # --------------------------------------------- LD ---------------------------------------------
@@ -3997,9 +4036,10 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 :lsr^f32_bit_F f32_B_dst, [f32_C_U6_src]              is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b000010 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_B_dst & f32_bit_F) ... & f32_C_U6_src{
 	local dest:4 = f32_C_U6_src >> 1;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = (f32_C_U6_src[0,1] == 1:1);
+<instruction_done>
 }
 
 # --------------------------------------------- MAX ---------------------------------------------
@@ -4010,14 +4050,15 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # MAX<.cc><.f> b,b,u6  00100bbb11001000 FBBBuuuuuu1QQQQQ
 
 :max^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001000 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local acond:1 = (f32_C_U6_S12_src s>= f32_B_src);
   f32_A_B_dst = f32_B_src*zext(acond == 0:1)+f32_C_U6_S12_src*zext(acond != 0:1);
+<instruction_done>
 }
 
 :max^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4031,19 +4072,21 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   UPDATE_FLAGS_ZN(alu);  
   C = acond;
   V = sborrow(opb, opc); 
+<instruction_done>
 }
 
 :max^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local acond:1 = (f32_C_U6_S12_src s>= f32_B_src);
   local dest:4 = f32_B_src*zext(acond == 0:1)+f32_C_U6_S12_src*zext(acond != 0:1);
   local alu:4 = f32_B_src - f32_C_U6_S12_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(alu);  
   C = acond;
   V = sborrow(f32_B_src, f32_C_U6_S12_src); 
+<instruction_done>
 }
 
 # --------------------------------------------- MIN ---------------------------------------------
@@ -4054,15 +4097,16 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # MIN<.cc><.f> b,b,u6  00100bbb11001001 FBBBuuuuuu1QQQQQ
 
 :min^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001001 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local acond:1 = (f32_C_U6_S12_src s<= f32_B_src);
   f32_A_B_dst = f32_B_src*zext(acond == 0:1)+f32_C_U6_S12_src*zext(acond != 0:1);
+<instruction_done>
 }
 
 :min^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
   
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4076,19 +4120,21 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   UPDATE_FLAGS_ZN(alu);    
   C = acond;
   V = sborrow(opb, opc);
+<instruction_done>
 }
 
 :min^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001001 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local acond:1 = (f32_C_U6_S12_src s<= f32_B_src);
   local dest:4 = f32_B_src*zext(acond == 0:1)+f32_C_U6_S12_src*zext(acond != 0:1);
   local alu:4 = f32_B_src - f32_C_U6_S12_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(alu);    
   C = acond;
   V = sborrow(f32_B_src, f32_C_U6_S12_src);
+<instruction_done>
 }
 
 # --------------------------------------------- MOV ---------------------------------------------
@@ -4101,15 +4147,17 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 
 :mov^f32_cc^f32_bit_F f32_B_dst, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001010 & f32_bit_F & f32_cc & f32_B_dst & gen4_f32_B_dst_ZN) ... & f32_C_U6_S12_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_B_dst = f32_C_U6_S12_src;
   build gen4_f32_B_dst_ZN;  
+<instruction_done>
 }
 
 :mov^f32_cc^f32_bit_F f32_B_dst, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001010 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_cc & f32_B_dst) ... & f32_C_U6_S12_src {
-  build f32_cc;
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_cc == 0) goto <instruction_done>;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(f32_C_U6_S12_src);    
+<instruction_done>
 }
 
 
@@ -4122,7 +4170,7 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # MPY<.cc><.f> b,b,u6  00100bbb11011010 FBBBuuuuuu1QQQQQ
 
 :mpy^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011010 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = sext(f32_B_src);
   local val_c:8 = sext(f32_C_U6_S12_src);
@@ -4130,10 +4178,11 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   local mult:8  = val_b * val_c;
 
   f32_A_B_dst = mult:4;
+<instruction_done>
 }
 
 :mpy^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011010 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4148,20 +4197,22 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   Z = mult:4 == 0:4;
   N = mult[63,1];  
   V = mult[63,1] != mult[62,1];
+<instruction_done>
 }
 
 :mpy^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011010 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = sext(f32_B_src);
   local val_c:8 = sext(f32_C_U6_S12_src);
 
   local mult:8  = val_b * val_c;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = mult:4 == 0:4;
   N = mult[63,1];  
   V = mult[63,1] != mult[62,1];
+<instruction_done>
 }
 
 # --------------------------------------------- MPYM ---------------------------------------------
@@ -4172,7 +4223,7 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # MPYM<.cc><.f> b,b,u6  00100bbb11011011FBBBuuuuuu1QQQQQ
 
 :mpym^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011011 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = sext(f32_B_src);
   local val_c:8 = sext(f32_C_U6_S12_src);
@@ -4180,10 +4231,11 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   local mult:8  = (val_b * val_c);
   
   f32_A_B_dst = mult(4);
+<instruction_done>
 }
 
 :mpym^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011011 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4198,20 +4250,22 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   Z = mult(4) == 0:4;
   N = mult s< 0:8;  
   V = 0:1;  
+<instruction_done>
 }
 
 :mpym^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011011 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = sext(f32_B_src);
   local val_c:8 = sext(f32_C_U6_S12_src);
 
   local mult:8  = (val_b * val_c);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = mult(4) == 0:4;
   N = mult s< 0:8;  
   V = 0:1;  
+<instruction_done>
 }
 
 # --------------------------------------------- MPYMU ---------------------------------------------
@@ -4222,7 +4276,7 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # MPYMU<.cc><.f> b,b,u6  00100bbb11011100FBBBuuuuuu1QQQQQ
 
 :mpymu^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = zext(f32_B_src);
   local val_c:8 = zext(f32_C_U6_S12_src);
@@ -4230,10 +4284,11 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   local mult:8  = (val_b * val_c);
   
   f32_A_B_dst = mult(4);
+<instruction_done>
 }
 
 :mpymu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4248,20 +4303,22 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   Z = mult(4) == 0:4;
   N = 0:1;
   V = 0:1;
+<instruction_done>
 }
 
 :mpymu^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011100 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = zext(f32_B_src);
   local val_c:8 = zext(f32_C_U6_S12_src);
 
   local mult:8  = (val_b * val_c);
    
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = mult(4) == 0:4;
   N = 0:1;
   V = 0:1;
+<instruction_done>
 }
 
 # --------------------------------------------- MPYU ---------------------------------------------
@@ -4272,7 +4329,7 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # MPYU<.cc><.f> b,b,u6  00100bbb11011101FBBBuuuuuu1QQQQQ
 
 :mpyu^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011101 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = zext(f32_B_src);
   local val_c:8 = zext(f32_C_U6_S12_src);
@@ -4280,10 +4337,11 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   local mult:8  = (val_b * val_c);
 
   f32_A_B_dst = mult:4;
+<instruction_done>
 }
 
 :mpyu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011101 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4298,20 +4356,22 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   Z = mult:4 == 0:4;
   N = 0:1;
   V = mult[63,1] != mult[62,1];
+<instruction_done>
 }
 
 :mpyu^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011101 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:8 = zext(f32_B_src);
   local val_c:8 = zext(f32_C_U6_S12_src);
 
   local mult:8  = (val_b * val_c);
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = mult:4 == 0:4;
   N = 0:1;
   V = mult[63,1] != mult[62,1];
+<instruction_done>
 }
 
 # --------------------------------------------- MPYWHL / MPYWHUL ---------------------------------------------
@@ -4394,16 +4454,17 @@ macro STORE_DSP_SUM(result, guard_result) {
 }
 
 :mpyd^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x18 & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src);
   local product:8 = b * c;
   dsp_wide_dst = product;
   STORE_DSP_MUL_PRODUCT(product);
+<instruction_done>
 }
 
 :mpyd^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x18 & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4411,29 +4472,32 @@ macro STORE_DSP_SUM(result, guard_result) {
   STORE_DSP_MUL_PRODUCT(product);
   V = 0;
   N = product s< 0:8;
+<instruction_done>
 }
 
 :mpydu^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x19 & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src);
   local product:8 = b * c;
   dsp_wide_dst = product;
   STORE_DSP_UNSIGNED_PRODUCT(product);
+<instruction_done>
 }
 
 :mpydu^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x19 & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src);
   local product:8 = b * c;
   dsp_wide_dst = product;
   STORE_DSP_UNSIGNED_PRODUCT(product);
   V = 0;
+<instruction_done>
 }
 
 :mac^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0e & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4444,10 +4508,11 @@ macro STORE_DSP_SUM(result, guard_result) {
   ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
   dsp_mul_dst = result:4;
   STORE_DSP_SUM(result, guard_result);
+<instruction_done>
 }
 
 :mac^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0e & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4460,10 +4525,11 @@ macro STORE_DSP_SUM(result, guard_result) {
   STORE_DSP_SUM(result, guard_result);
   V = V | overflow;
   N = negative;
+<instruction_done>
 }
 
 :macu^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0f & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4474,10 +4540,11 @@ macro STORE_DSP_SUM(result, guard_result) {
   ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
   dsp_mul_dst = result:4;
   STORE_DSP_SUM(result, guard_result);
+<instruction_done>
 }
 
 :macu^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0f & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4489,10 +4556,11 @@ macro STORE_DSP_SUM(result, guard_result) {
   dsp_mul_dst = result:4;
   STORE_DSP_SUM(result, guard_result);
   V = V | overflow;
+<instruction_done>
 }
 
 :macwhul^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0x1f & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
@@ -4503,10 +4571,11 @@ macro STORE_DSP_SUM(result, guard_result) {
   ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
   dsp_mul_dst = result:4;
   STORE_DSP_SUM(result, guard_result);
+<instruction_done>
 }
 
 :macwhul^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0x1f & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
@@ -4518,12 +4587,13 @@ macro STORE_DSP_SUM(result, guard_result) {
   dsp_mul_dst = result:4;
   STORE_DSP_SUM(result, guard_result);
   V = V | overflow;
+<instruction_done>
 }
 
 # SETACC ignores its destination. Raw guard writes preserve status bits;
 # formatted writes initialize signed/unsigned integer or fractional accumulators.
 :setacc^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0d & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local value:4 = f32_B_src;
   local control:4 = f32_C_U6_S12_src;
   local mode:4 = (control >> 8) & 15;
@@ -4589,6 +4659,7 @@ macro STORE_DSP_SUM(result, guard_result) {
 <done>
   ACC0_LO = accl;
   ACC0_HI = acch;
+<instruction_done>
 }
 
 dsp_shift_limit: "full" is dspShiftLimited=0 { export 72:4; }
@@ -4681,7 +4752,7 @@ macro SHIFT_DSP_WIDE(amount) {
 }
 
 :macd^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1a & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4692,10 +4763,11 @@ macro SHIFT_DSP_WIDE(amount) {
   ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
   dsp_wide_dst = result;
   STORE_DSP_SUM(result, guard_result);
+<instruction_done>
 }
 
 :macd^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1a & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4708,10 +4780,11 @@ macro SHIFT_DSP_WIDE(amount) {
   STORE_DSP_SUM(result, guard_result);
   V = V | overflow;
   N = negative;
+<instruction_done>
 }
 
 :macdu^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1b & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4722,10 +4795,11 @@ macro SHIFT_DSP_WIDE(amount) {
   ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
   dsp_wide_dst = result;
   STORE_DSP_SUM(result, guard_result);
+<instruction_done>
 }
 
 :macdu^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1b & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src);
   local product:8 = b * c;
@@ -4737,19 +4811,21 @@ macro SHIFT_DSP_WIDE(amount) {
   dsp_wide_dst = result;
   STORE_DSP_SUM(result, guard_result);
   V = V | overflow;
+<instruction_done>
 }
 
 :mpywhl^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
   dsp_mul_dst = product:4;
   STORE_DSP_MUL_PRODUCT(product);
+<instruction_done>
 }
 
 :mpywhl^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
@@ -4759,19 +4835,21 @@ macro SHIFT_DSP_WIDE(amount) {
   Z = product:4 == 0:4;
   N = product s< 0:8;
   V = V | (product != truncated);
+<instruction_done>
 }
 
 :mpywhul^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
   dsp_mul_dst = product:4;
   STORE_DSP_MUL_PRODUCT(product);
+<instruction_done>
 }
 
 :mpywhul^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
@@ -4782,6 +4860,7 @@ macro SHIFT_DSP_WIDE(amount) {
   # The MPYWHUL STATUS32 table specifies N=0, as for MPYU.
   N = 0;
   V = V | (high != 0:8);
+<instruction_done>
 }
 
 # --------------------------------------------- MPYUW ---------------------------------------------
@@ -4792,7 +4871,7 @@ macro SHIFT_DSP_WIDE(amount) {
 # MPYUW<.cc><.f> b,b,u6  00100bbb11011111FBBBuuuuuu1QQQQQ
 
 :mpyuw^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011111 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:4 = zext(f32_B_src:2);
   local val_c:4 = zext(f32_C_U6_S12_src:2);
@@ -4800,10 +4879,11 @@ macro SHIFT_DSP_WIDE(amount) {
   local mult:4  = (val_b * val_c);
   
   f32_A_B_dst = mult;
+<instruction_done>
 }
 
 :mpyuw^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011111 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4818,20 +4898,22 @@ macro SHIFT_DSP_WIDE(amount) {
   Z = mult == 0:4;
   N = 0:1;
   V = 0:1;
+<instruction_done>
 }
 
 :mpyuw^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011111 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:4 = zext(f32_B_src:2);
   local val_c:4 = zext(f32_C_U6_S12_src:2);
 
   local mult:4  = (val_b * val_c);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = mult == 0:4;
   N = 0:1;
   V = 0:1;
+<instruction_done>
 }
 
 # --------------------------------------------- MPYW ---------------------------------------------
@@ -4842,7 +4924,7 @@ macro SHIFT_DSP_WIDE(amount) {
 # MPYW<.cc><.f> b,b,u6  00100bbb11011110FBBBuuuuuu1QQQQQ
 
 :mpyw^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:4 = sext(f32_B_src:2);
   local val_c:4 = sext(f32_C_U6_S12_src:2);
@@ -4850,10 +4932,11 @@ macro SHIFT_DSP_WIDE(amount) {
   local mult:4  = (val_b * val_c);
 
   f32_A_B_dst = mult;
+<instruction_done>
 }
 
 :mpyw^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -4867,19 +4950,21 @@ macro SHIFT_DSP_WIDE(amount) {
 
   UPDATE_FLAGS_ZN(mult);
   V = sborrow(opb, opc); 
+<instruction_done>
 }
 
 :mpyw^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011110 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local val_b:4 = sext(f32_B_src:2);
   local val_c:4 = sext(f32_C_U6_S12_src:2);
 
   local mult:4  = (val_b * val_c);
  
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(mult);
   V = sborrow(f32_B_src, f32_C_U6_S12_src); 
+<instruction_done>
 }
 
 # --------------------------------------------- NEG ---------------------------------------------
@@ -4889,12 +4974,13 @@ macro SHIFT_DSP_WIDE(amount) {
 # NEG and RSUB with U=0 are the same commands
 
 :neg^f32_cc f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1)) & f32_bit_F=0b0 & f32_A_B_dst & f32_cc) ... & f32_B_src{
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = 0 - f32_B_src;
+<instruction_done>
 }
 
 :neg^f32_cc^".f" f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1)) & f32_bit_F=0b1 & f32_A_B_dst & f32_cc) ... & f32_B_src{
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   f32_A_B_dst = 0 - opb;
@@ -4902,16 +4988,18 @@ macro SHIFT_DSP_WIDE(amount) {
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = (opb != 0);
   V = sborrow(0, opb);
+<instruction_done>
 }
 
 :neg^f32_bit_F^f32_cc f32_A_B_dst, f32_B_src           is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_C=0b000000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_A_B_dst & f32_cc) ... & f32_B_src{
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = 0 - f32_B_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = (f32_B_src != 0);
   V = sborrow(0, f32_B_src);
+<instruction_done>
 }
 
 # --------------------------------------------- NOP ---------------------------------------------
@@ -4932,8 +5020,9 @@ macro SHIFT_DSP_WIDE(amount) {
 :not^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001010 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = ~f32_C_U6_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);   
+<instruction_done>
 }
 
 # --------------------------------------------- OR ---------------------------------------------
@@ -4944,20 +5033,22 @@ macro SHIFT_DSP_WIDE(amount) {
 # OR<.cc><.f> b,b,u6  00100bbb11000101FBBBuuuuuu1QQQQQ
 
 :or^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000101 & f32_bit_F & f32_cc & f32_A_B_dst & gen4_f32_A_B_dst_ZN) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src | f32_C_U6_S12_src;
  
   build gen4_f32_A_B_dst_ZN; 
+<instruction_done>
 }
 
 :or^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000101 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src | f32_C_U6_S12_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
+<instruction_done>
 }
 
 # --------------------------------------------- RCMP ---------------------------------------------
@@ -4968,13 +5059,14 @@ macro SHIFT_DSP_WIDE(amount) {
 # RCMP<.cc> b,u6  00100bbb110011011BBBuuuuuu1QQQQQ
 
 :rcmp^f32_cc f32_B_dst, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001101 & f32_bit_F=0b1 & f32_cc & f32_B_dst) ... & f32_C_U6_S12_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
 	
   local dest:4 = f32_C_U6_S12_src - f32_B_dst;
   
   UPDATE_FLAGS_ZN(dest); 
   C = f32_C_U6_S12_src < f32_B_dst;
   V = sborrow(f32_C_U6_S12_src, f32_B_dst);
+<instruction_done>
 }
 
 # --------------------------------------------- RLC ---------------------------------------------
@@ -4998,9 +5090,10 @@ macro SHIFT_DSP_WIDE(amount) {
 :rlc^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001011 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = (f32_C_U6_src << 1) | zext(C);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src s< 0;
+<instruction_done>
 }
 
 # --------------------------------------------- ROL ---------------------------------------------
@@ -5023,9 +5116,10 @@ macro SHIFT_DSP_WIDE(amount) {
 :rol^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b001101 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = (f32_C_U6_src << 1) | (f32_C_U6_src >> 31);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src s< 0;
+<instruction_done>
 }
 
 # --------------------------------------------- ROR ---------------------------------------------
@@ -5048,9 +5142,10 @@ macro SHIFT_DSP_WIDE(amount) {
 :ror^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000011 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = (f32_C_U6_src >> 1) | (f32_C_U6_src << 31);
     
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src:1 & 1:1;   
+<instruction_done>
 }
 
 # --------------------------------------------- RRC ---------------------------------------------
@@ -5073,9 +5168,10 @@ macro SHIFT_DSP_WIDE(amount) {
 
 :rrc^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000100 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = (f32_C_U6_src >> 1) | (zext(C) << 31);
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src:1 & 1:1;
+<instruction_done>
 }
 
 # --------------------------------------------- RSUB ---------------------------------------------
@@ -5086,13 +5182,14 @@ macro SHIFT_DSP_WIDE(amount) {
 # RSUB<.cc><.f> b,b,u6  00100bbb11001110FBBBuuuuuu1QQQQQ
 
 :rsub^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_C_U6_S12_src - f32_B_src;
+<instruction_done>
 }
 
 :rsub^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5102,17 +5199,19 @@ macro SHIFT_DSP_WIDE(amount) {
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
   C = opc < opb;
   V = sborrow(opc, opb);
+<instruction_done>
 }
 
 :rsub^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001110 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_C_U6_S12_src - f32_B_src;
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
   C = f32_C_U6_S12_src < f32_B_src;
   V = sborrow(f32_C_U6_S12_src, f32_B_src);
+<instruction_done>
 }
 
 # --------------------------------------------- RTIE ---------------------------------------------
@@ -5129,13 +5228,14 @@ macro SHIFT_DSP_WIDE(amount) {
 # SBC<.cc><.f> b,b,u6  00100bbb11000011FBBBuuuuuu1QQQQQ
 
 :sbc^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000011 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = (f32_B_src - f32_C_U6_S12_src) - zext(C);
+<instruction_done>
 }
 
 :sbc^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000011 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5146,17 +5246,19 @@ macro SHIFT_DSP_WIDE(amount) {
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
   C = (opb < opc) | ((opb - opc) < zext(cin));
   V = sborrow(opb, opc) | sborrow((opb - opc), zext(cin));
+<instruction_done>
 }
 
 :sbc^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000011 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = (f32_B_src - f32_C_U6_S12_src) - zext(C);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
   C = (f32_B_src < f32_C_U6_S12_src) | ((f32_B_src - f32_C_U6_S12_src) < zext(C));
   V = sborrow(f32_B_src, f32_C_U6_S12_src) | sborrow((f32_B_src - f32_C_U6_S12_src), zext(C));
+<instruction_done>
 }
 
 
@@ -5181,17 +5283,19 @@ macro SHIFT_DSP_WIDE(amount) {
 # SETcc<.cc><.f> b,b,u6  00100bbb11iiiiiiFBBBuuuuuu1QQQQQ
 
 :set^set_rules^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src & set_rules {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   build set_rules;
+<instruction_done>
 }
 
 :set^set_rules^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src & set_rules & set_rules_flags {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   build set_rules;
   
   build set_rules_flags;
+<instruction_done>
 }
 
 #:set^set_rules^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src & set_rules & set_rules_flags {
@@ -5233,8 +5337,9 @@ macro SHIFT_DSP_WIDE(amount) {
 :sexb^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000101 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = sext(f32_C_U6_src:1);
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
+<instruction_done>
 }
 
 # --------------------------------------------- SEXH ---------------------------------------------
@@ -5254,8 +5359,9 @@ macro SHIFT_DSP_WIDE(amount) {
 :sexh^f32_bit_F f32_B_dst, f32_C_U6_src               is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_i=0b000110 & f32_gen4_sop_bits_16_21=0b101111 & f32_bits_22_23=0b00 & f32_B_3_5=0b111 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = sext(f32_C_U6_src:2);
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
+<instruction_done>
 }
 
 # --------------------------------------------- SLEEP ---------------------------------------------
@@ -5324,13 +5430,14 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # SUB<.cc><.f> b,b,u6  00100bbb11000010 FBBBuuuuuu1QQQQQ
 
 :sub^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000010 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src - f32_C_U6_S12_src;
+<instruction_done>
 }
 
 :sub^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000010 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5340,17 +5447,19 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = opb < opc;
   V = sborrow(opb, opc);
+<instruction_done>
 }
 
 :sub^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000010 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src - f32_C_U6_S12_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_B_src < f32_C_U6_S12_src;
   V = sborrow(f32_B_src, f32_C_U6_S12_src);
+<instruction_done>
 }
 
 # --------------------------------------------- SUB1 ---------------------------------------------
@@ -5361,13 +5470,14 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # SUB1<.cc><.f> b,b,u6  00100bbb11010111 FBBBuuuuuu1QQQQQ
 
 :sub1^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010111 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src - (f32_C_U6_S12_src << 1);
+<instruction_done>
 }
 
 :sub1^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010111 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5377,17 +5487,19 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = (opb < (opc << 1)) 		| carry(opc, opc);
   V = sborrow(opb, (opc << 1)) 	| scarry(opc, opc);
+<instruction_done>
 }
 
 :sub1^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b010111 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src - (f32_C_U6_S12_src << 1);
    
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = (f32_B_src < (f32_C_U6_S12_src << 1)) 		| carry(f32_C_U6_S12_src, f32_C_U6_S12_src);
   V = sborrow(f32_B_src, (f32_C_U6_S12_src << 1)) 	| scarry(f32_C_U6_S12_src, f32_C_U6_S12_src);
+<instruction_done>
 }
 
 # --------------------------------------------- SUB2 ---------------------------------------------
@@ -5398,13 +5510,14 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # SUB2<.cc><.f> b,b,u6  00100bbb11011000FBBBuuuuuu1QQQQQ
 
 :sub2^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011000 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src - (f32_C_U6_S12_src << 2);
+<instruction_done>
 }
 
 :sub2^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5414,17 +5527,19 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = 		 (opb < (opc << 2)) 	|  carry(opc, opc) 	|  carry(opc << 1, opc << 1);
   V = sborrow(opb, (opc << 2)) 	| scarry(opc, opc) 	| scarry(opc << 1, opc << 1);
+<instruction_done>
 }
 
 :sub2^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src - (f32_C_U6_S12_src << 2);
    
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = 		 (f32_B_src < (f32_C_U6_S12_src << 2)) 	|  carry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	|  carry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1);
   V = sborrow(f32_B_src, (f32_C_U6_S12_src << 2)) 	| scarry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	| scarry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1);
+<instruction_done>
 }
 
 # --------------------------------------------- SUB3 ---------------------------------------------
@@ -5435,13 +5550,14 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # SUB3<.cc><.f> b,b,u6  00100bbb11011001FBBBuuuuuu1QQQQQ
 
 :sub3^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011001 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   f32_A_B_dst = f32_B_src - (f32_C_U6_S12_src << 2);  
+<instruction_done>
 }
 
 :sub3^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5451,17 +5567,19 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = 		 (opb < (opc << 2)) 	|  carry(opc, opc) 	|  carry(opc << 1, opc << 1)	|  carry(opc << 2, opc << 2);
   V = sborrow(opb, (opc << 2)) 	| scarry(opc, opc) 	| scarry(opc << 1, opc << 1)	| scarry(opc << 2, opc << 2);
+<instruction_done>
 }
 
 :sub3^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b011001 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local dest:4 = f32_B_src - (f32_C_U6_S12_src << 2);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = 		 (f32_B_src < (f32_C_U6_S12_src << 2)) 	|  carry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	|  carry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1)	|  carry(f32_C_U6_S12_src << 2, f32_C_U6_S12_src << 2);
   V = sborrow(f32_B_src, (f32_C_U6_S12_src << 2)) 	| scarry(f32_C_U6_S12_src, f32_C_U6_S12_src) 	| scarry(f32_C_U6_S12_src << 1, f32_C_U6_S12_src << 1)	| scarry(f32_C_U6_S12_src << 2, f32_C_U6_S12_src << 2);
+<instruction_done>
 }
 
 # --------------------------------------------- SWI ---------------------------------------------
@@ -5484,9 +5602,10 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # TST<.cc> b,u6  00100bbb110010111BBBuuuuuu1QQQQQ
 
 :tst^f32_cc f32_B_dst, f32_C_U6_S12_src              is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b001011 & f32_bit_F=0b1 & f32_cc & f32_B_dst) ... & f32_C_U6_S12_src {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	local alu:4 = f32_B_dst & f32_C_U6_S12_src;
 	UPDATE_FLAGS_ZN(alu);
+<instruction_done>
 }
 
 # --------------------------------------------- WEVT ---------------------------------------------
@@ -5504,33 +5623,36 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # XBFU<.cc><.f> b,b,u6  00100bbb11101101FBBBuuuuuu1QQQQQ
 
 :xbfu^f32_cc f32_A_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_bit_F=0b0 & f32_cc & f32_A_dst) ... & f32_B_src & f32_C_U6_S12_src {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	
 	local loc_M:4 = zext(f32_C_U6_S12_src[0,5]);
 	local loc_N:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
 	f32_A_dst = (f32_B_src >> loc_N) & ((1:4 << loc_M) - 1:4);
+<instruction_done>
 }
 
 :xbfu^f32_cc^".f" f32_A_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_bit_F=0b1 & f32_cc & f32_A_dst) ... & f32_B_src & f32_C_U6_S12_src {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	
 	local loc_M:4 = zext(f32_C_U6_S12_src[0,5]);
 	local loc_N:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
 	f32_A_dst = (f32_B_src >> loc_N) & ((1:4 << loc_M) - 1:4);
 
   Z = (f32_A_dst == 0);
+<instruction_done>
 }
 
 
 :xbfu^f32_cc^f32_bit_F f32_A_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_A=0b111110 & f32_bit_F & f32_cc & f32_A_dst) ... & f32_B_src & f32_C_U6_S12_src {
-	build f32_cc;
+	if (f32_cc == 0) goto <instruction_done>;
 	
 	local loc_M:4 = zext(f32_C_U6_S12_src[0,5]);
 	local loc_N:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
 	local dest:4 = (f32_B_src >> loc_N) & ((1:4 << loc_M) - 1:4);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = (dest == 0);
+<instruction_done>
 }
 
 # --------------------------------------------- XOR ---------------------------------------------
@@ -5541,23 +5663,26 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # XOR<.cc><.f> b,b,u6  00100bbb11000111FBBBuuuuuu1QQQQQ
 
 :xor^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000111 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = f32_B_src ^ f32_C_U6_S12_src;
+<instruction_done>
 }
 
 :xor^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000111 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = f32_B_src ^ f32_C_U6_S12_src;
   
   UPDATE_FLAGS_ZN(f32_A_B_dst); 
+<instruction_done>
 }
 
 :xor^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b000111 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src ^ f32_C_U6_S12_src;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest); 
+<instruction_done>
 }
 
 # ***********************************************************************************************
@@ -5573,12 +5698,13 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # ASL<.cc><.f> b,b,c   00101bbb11000000FBBBCCCCCC0QQQQQ
 # ASL<.cc><.f> b,b,u6  00101bbb11000000FBBBuuuuuu1QQQQQ
 :asl^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000000 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = f32_B_src << (f32_C_U6_S12_src & 31);
+<instruction_done>
 }
 
 :asl^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5586,15 +5712,17 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   
   UPDATE_FLAGS_ZN(f32_A_B_dst); 
   C = f32_A_B_dst[31,1];
+<instruction_done>
 }
 
 :asl^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc; 
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src << (f32_C_U6_S12_src & 31);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest); 
   C = dest[31,1];
+<instruction_done>
 }
 
 # --------------------------------------------- ASR ---------------------------------------------
@@ -5605,12 +5733,13 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # ASR<.cc><.f> b,b,u6  00101bbb11000010FBBBuuuuuu1QQQQQ
 
 :asr^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000010 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   f32_A_B_dst = f32_B_src s>> (f32_C_U6_S12_src & 31);
+<instruction_done>
 }
 
 :asr^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000010 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5618,15 +5747,17 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
   C = f32_A_B_dst[31,1];
+<instruction_done>
 }
 
 :asr^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000010 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local dest:4 = f32_B_src s>> (f32_C_U6_S12_src & 31);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
   C = dest[31,1];
+<instruction_done>
 }
 
 # --------------------------------------------- ASR16 ---------------------------------------------
@@ -5655,8 +5786,9 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   dest = dest | 0xFFFF0000:4;
 <next>
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
+<instruction_done>
 }
 
 # --------------------------------------------- ASR8 ---------------------------------------------
@@ -5684,8 +5816,9 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   dest = dest | 0xFF000000:4;
 <next>
    
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
+<instruction_done>
 }
 
 # --------------------------------------------- BSPEEK ---------------------------------------------
@@ -5710,7 +5843,9 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # BSPUSH<.cc> b,b,u6  00101bbb11101110 1BBBuuuuuu1QQQQQ
 
 :bspush^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b101110 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_B_src & f32_C_U6_S12_src {
+  if (f32_cc == 0) goto <instruction_done>;
   
+<instruction_done>
 }
 
 # --------------------------------------------- DIV ---------------------------------------------
@@ -5721,16 +5856,17 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # DIV<.cc><.f> b,b,u6  00101bbb11000100FBBBuuuuuu1QQQQQ
 
 :div^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000100 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   if ((f32_C_U6_S12_src == 0:4) || ((f32_B_src == 0x80000000:4) && f32_C_U6_S12_src == 0xFFFFFFFF:4 )) goto <exception>;
   
   f32_A_B_dst = f32_B_src s/ f32_C_U6_S12_src;
 
 <exception>
+<instruction_done>
 }
 
 :div^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000100 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5740,24 +5876,26 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 
   UPDATE_FLAGS_ZN(f32_A_B_dst); 
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
   V = 1;
+<instruction_done>
 }
 
 :div^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000100 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   if ((f32_C_U6_S12_src == 0:4) || ((f32_B_src == 0x80000000:4) && f32_C_U6_S12_src == 0xFFFFFFFF:4 )) goto <exception>;
   
   local dest:4 = f32_B_src s/ f32_C_U6_S12_src;
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest); 
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   V = 1;
+<instruction_done>
 }
 
 # --------------------------------------------- DIVU ---------------------------------------------
@@ -5768,33 +5906,35 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # DIVU<.cc><.f> b,b,u6  00101bbb11000101FBBBuuuuuu1QQQQQ
 
 :divu^f32_cc^f32_bit_F "NULL", f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000101 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   if (f32_C_U6_S12_src == 0:4) goto <exception>;
   
   local dest:4 = f32_B_src / f32_C_U6_S12_src;
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = dest == 0:4;
   N = 0;  
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   V = 1;
+<instruction_done>
 }
 
 
 :divu^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000101 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   if (f32_C_U6_S12_src == 0:4) goto <exception>;
   
   f32_A_B_dst = f32_B_src / f32_C_U6_S12_src;
 
 <exception>
+<instruction_done>
 }
 
 :divu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000101 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5805,9 +5945,10 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   Z = f32_A_B_dst == 0:4;
   N = 0;  
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
   V = 1;
+<instruction_done>
 }
 
 
@@ -5896,8 +6037,9 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 :lsl16^f32_bit_F f32_B_dst, f32_C_U6_src             is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b001010 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = f32_C_U6_src << 16;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
+<instruction_done>
 }
 
 # --------------------------------------------- LSL8 ---------------------------------------------
@@ -5917,8 +6059,9 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 :lsl8^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b001111 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = f32_C_U6_src << 8;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
+<instruction_done>
 }
 
 # --------------------------------------------- LSR ---------------------------------------------
@@ -5929,13 +6072,14 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # LSR<.cc><.f> b,b,u6  00101bbb11000001FBBBuuuuuu1QQQQQ 
 
 :lsr^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000001 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = (f32_C_U6_S12_src & 31);
   f32_A_B_dst = f32_B_src >> shift;
+<instruction_done>
 }
 
 :lsr^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -5945,23 +6089,25 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = 0;
   
-  if (opc == 0:4) goto inst_next;
+  if (opc == 0:4) goto <instruction_done>;
   local bit:4 = (opb >> (shift-1)) & 1:4;
   C = bit:1;
+<instruction_done>
 }
 
 :lsr^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000001 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   local shift:4 = (f32_C_U6_S12_src & 31);
   local dest:4 = f32_B_src >> shift;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = 0;
   
-  if (f32_C_U6_S12_src == 0:4) goto inst_next;
+  if (f32_C_U6_S12_src == 0:4) goto <instruction_done>;
   local bit:4 = (f32_B_src >> (shift-1)) & 1:4;
   C = bit:1;
+<instruction_done>
 }
 
 # --------------------------------------------- LSR16 ---------------------------------------------
@@ -5981,8 +6127,9 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 :lsr16^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b001011 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = f32_C_U6_src >> 16;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
+<instruction_done>
 }
 
 # --------------------------------------------- LSR8 ---------------------------------------------
@@ -6002,8 +6149,9 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 :lsr8^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b001110 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = f32_C_U6_src >> 8;
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
+<instruction_done>
 }
 
 # --------------------------------------------- NORM ---------------------------------------------
@@ -6095,7 +6243,7 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # REM<.cc><.f> b,b,u6  00101bbb11001000FBBBuuuuuu1QQQQQ
 
 :rem^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001000 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -6103,14 +6251,15 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   if ((opc == 0:4) || ((opb == 0x80000000:4) && opc == 0xFFFFFFFF:4 )) goto <exception>;
   
   f32_A_B_dst = opb s% opc;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
 
   V = 1;
+<instruction_done>
 }
 
 :rem^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001000 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -6121,27 +6270,29 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 
   UPDATE_FLAGS_ZN(f32_A_B_dst);  
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
   V = 1;
+<instruction_done>
 }
 
 
 
 :rem^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001000 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   if ((f32_C_U6_S12_src == 0:4) || ((f32_B_src == 0x80000000:4) && f32_C_U6_S12_src == 0xFFFFFFFF:4 )) goto <exception>;
   
   local dest:4 = f32_B_src s% f32_C_U6_S12_src;
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);  
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   V = 1;
+<instruction_done>
 }
 
 # --------------------------------------------- REMU ---------------------------------------------
@@ -6152,17 +6303,18 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # REMU<.cc><.f> b,b,u6  00101bbb11001001FBBBuuuuuu1QQQQQ
 
 :remu^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001001 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   if ~((f32_C_U6_S12_src != 0:4) && ((f32_B_src != 0x80000000:4) || f32_C_U6_S12_src != 0xFFFFFFFF:4 )) goto <exception>;
   
   f32_A_B_dst = f32_B_src % f32_C_U6_S12_src;
 
 <exception>
+<instruction_done>
 }
 
 :remu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001001 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -6174,27 +6326,29 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   Z = f32_A_B_dst == 0:4;
   N = 0;  
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
 
   V = 1;
+<instruction_done>
 }
 
 :remu^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b001001 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   if ~((f32_C_U6_S12_src != 0:4) && ((f32_B_src != 0x80000000:4) || f32_C_U6_S12_src != 0xFFFFFFFF:4 )) goto <exception>;
   
   local dest:4 = f32_B_src % f32_C_U6_S12_src;
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   Z = dest == 0:4;
   N = 0;  
   V = 0;
-  goto inst_next;
+  goto <instruction_done>;
 <exception>
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   V = 1;
+<instruction_done>
 }
 
 # --------------------------------------------- ROL8 ---------------------------------------------
@@ -6217,9 +6371,10 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 :rol8^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b010000 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = (f32_C_U6_src << 8) | (f32_C_U6_src >> 24);
 
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src s< 0;
+<instruction_done>
 }
 
 # --------------------------------------------- ROR ---------------------------------------------
@@ -6230,15 +6385,16 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # ROR<.cc><.f> b,b,u6  00101bbb11000011FBBBuuuuuu1QQQQQ
 
 :ror^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000011 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local shift:4 = (f32_C_U6_S12_src & 31);
   
   f32_A_B_dst = (f32_B_src >> shift) | (f32_B_src << (32 - shift));
+<instruction_done>
 }
 
 :ror^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000011 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   # flags are computed from copies of the sources (the destination may alias a source)
   local opb:4 = f32_B_src;
   local opc:4 = f32_C_U6_S12_src;
@@ -6249,25 +6405,27 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   UPDATE_FLAGS_ZN(f32_A_B_dst);
   C = 0;
   
-  if (opc == 0:4) goto inst_next;
+  if (opc == 0:4) goto <instruction_done>;
   local bit:4 = (opb >> (shift - 1)) & 1:4;
   C = bit:1;
+<instruction_done>
 }
 
 
 :ror^f32_cc^f32_bit_F f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b000011 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110) | ((f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A=0b111110)) & f32_bit_F & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
   
   local shift:4 = (f32_C_U6_S12_src & 31);
   local dest:4 = (f32_B_src >> shift) | (f32_B_src << (32 - shift));
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = 0;
   
-  if (f32_C_U6_S12_src == 0:4) goto inst_next;
+  if (f32_C_U6_S12_src == 0:4) goto <instruction_done>;
   local bit:4 = (f32_B_src >> (shift - 1)) & 1:4;
   C = bit:1;
+<instruction_done>
 }
 
 # --------------------------------------------- ROR8 ---------------------------------------------
@@ -6289,9 +6447,10 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 
 :ror8^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b010001 & f32_gen4_sop_bits_16_21=0b101111  & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = (f32_C_U6_src >> 8) | (f32_C_U6_src << 24);
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src s< 0;
+<instruction_done>
 }
 
 # --------------------------------------------- SJLI ---------------------------------------------
@@ -6321,9 +6480,10 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 
 :swap^f32_bit_F f32_B_dst, f32_C_U6_src              is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_i=0b000000 & f32_gen4_sop_bits_16_21=0b101111 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 & f32_bit_F & f32_B_dst) ... & f32_C_U6_src {
   local dest:4 = (f32_C_U6_src >> 16) | (f32_C_U6_src << 16);
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src s< 0;
+<instruction_done>
 }
 
 # --------------------------------------------- SWAPE ---------------------------------------------
@@ -6353,9 +6513,10 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
   local rol8:4 = (f32_C_U6_src << 8) | (f32_C_U6_src >> 24);
   local dest:4 = (ror8 & 0xFF00FF00)  | (rol8 & 0x00FF00FF);
   
-  if (f32_bit_F == 0:1) goto inst_next;
+  if (f32_bit_F == 0:1) goto <instruction_done>;
   UPDATE_FLAGS_ZN(dest);
   C = f32_C_U6_src s< 0;
+<instruction_done>
 }
 
 
@@ -6369,9 +6530,10 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # VPACK2HL<.cc> b,b,u6  00101bbb111010010BBBuuuuuu1QQQQQ
 
 :VPACK2HL^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b101001 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_C_U6_S12_src & f32_B_src {
-  build f32_cc;
+  if (f32_cc == 0) goto <instruction_done>;
 
   f32_A_B_dst = ((f32_B_src & 0x0000FFFF) << 16) | (f32_C_U6_S12_src & 0x0000FFFF);
+<instruction_done>
 }
 
 

@@ -11,6 +11,7 @@ python test/test_hardware_loops.py "$PWD"
 python test/test_dsp_accumulate.py "$PWD"
 python test/test_accumulator_control.py "$PWD"
 python test/test_bit_branches.py "$PWD"
+python test/test_predication_delay_slots.py "$PWD"
 ```
 
 The optional language-directory argument loads this checkout directly, so the
@@ -68,3 +69,10 @@ from flag-update encodings. References: PRM pp. 1358, 1370, 1401-1404, 1525-1526
 a long immediate, rather than treating it as a writable destination. It checks
 register and immediate bit indices, instruction length, halfword alignment,
 preserved flags, and predicates captured before a delay slot changes the source.
+
+`test_predication_delay_slots.py` checks all 16 predicates and flag combinations
+inside a return delay slot, representative scalar/DSP operations, unflagged
+null destinations, compact NE instructions, long immediates, and delayed calls.
+A false predicate exits only that instruction's p-code; it must not jump past
+the enclosing transfer. The suite fails against the preceding implementation
+and verifies that both call targets and post-slot link addresses are retained.
