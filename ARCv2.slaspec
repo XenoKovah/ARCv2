@@ -667,24 +667,54 @@ define pcodeop interrupt_return_address;
 
 define context contextreg
   phase = (0,0) signed noflow    # 0:initial, 1:instruction-parse
-  loopEnd = (1,1) signed noflow
+  loopEnd = (1,1) noflow
+  loopStatic = (2,2) noflow
+  loopBack = (3,16) signed noflow
+  loopDynamic = (17,17)
 ;
 
-# Implement loop logic, for instruction "LP"
-:^instruction is phase = 0 & loopEnd=0 & instruction [phase = 1;] {
+# LP's signed relative displacement fits in 14 context bits, including the
+# PCL alignment and the four-byte setup instruction. Reconstruct from the
+# loop-end address, without assuming setup and endpoint share an address region.
+loop_back_target: value is loopBack [ value = (inst_start - loopBack) & 0xffffffff; ] { export *[ram]:4 value; }
+
+:^instruction is phase=0 & loopEnd=0 & loopDynamic=0 & instruction [phase=1;] {
   build instruction;
 }
 
-#In my case noflow attribute did not work, so I had to use this construction: globalset(inst_start, loopEnd)
-:^"loop_end."^instruction is phase=0 & loopEnd=1 & instruction [ phase = 1; loopEnd=0; globalset(inst_start, loopEnd);] {
-  # ARCv2 zero-overhead loop end: loop only while LP_COUNT > 1, otherwise LP_COUNT becomes 0 and execution continues
-  if (LP_END != inst_start) goto <end_loop>;
-  if (r60_lp_count <= 1) goto <last_iteration>;
+# A statically known LP end gives the decompiler a direct back edge. The runtime
+# guard preserves explicit LP_START writes and restored interrupt/loop state.
+:^"loop_end."^instruction is phase=0 & loopEnd=1 & loopStatic=1 & loop_back_target & instruction [phase=1; loopEnd=0; globalset(inst_start,loopEnd);] {
+  if (LP_END != inst_start) goto <execute>;
+  if ((STATUS32 & 0x1000) != 0) goto <execute>;
+  local loop_size:4 = LP_END - LP_START;
+  if (loop_size < 4) goto <execute>;
+  if (r60_lp_count == 1) goto <last_iteration>;
+  r60_lp_count = r60_lp_count - 1;
+  if (LP_START != &loop_back_target) goto <dynamic_start>;
+  goto loop_back_target;
+<dynamic_start>
+  goto [LP_START];
+<last_iteration>
+  r60_lp_count = 0;
+<execute>
+  build instruction;
+}
+
+# Register-valued SR can program an end address which the disassembler cannot
+# know. Keep the runtime check on subsequent instructions on that path. Known
+# SR-immediate end addresses use only a marked endpoint, without this overhead.
+:^instruction is phase=0 & ((loopEnd=1 & loopStatic=0) | (loopEnd=0 & loopDynamic=1)) & instruction [phase=1; loopEnd=0; globalset(inst_start,loopEnd);] {
+  if (LP_END != inst_start) goto <execute>;
+  if ((STATUS32 & 0x1000) != 0) goto <execute>;
+  local loop_size:4 = LP_END - LP_START;
+  if (loop_size < 4) goto <execute>;
+  if (r60_lp_count == 1) goto <last_iteration>;
   r60_lp_count = r60_lp_count - 1;
   goto [LP_START];
 <last_iteration>
   r60_lp_count = 0;
-<end_loop>
+<execute>
   build instruction;
 }
 
@@ -1661,8 +1691,12 @@ f32_C_U6_S12_src_for_jump: f32_gen4_dop_U6  	is f32_gen4_dop_U6 		  & (f32_bits_
 f32_C_U6_S12_src_for_jump: value  				    is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0  & f32_bits_22_23=0b10                   [ value = (f32_gen4_dop_S_6_11 << 6) + f32_gen4_dop_S_5_0;] { export *[ram]:4 value; }
 
 
-f32_gen4_lp_U7_S13: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bits_22_23=0b10        [ value = (inst_start & ~3) + (f32_gen4_dop_S_6_11 << 7) + (f32_gen4_dop_S_5_0<<1);]     { export *[ram]:4 value; }
-f32_gen4_lp_U7_S13: value is f32_gen4_dop_U6 & (f32_bits_22_23=0b11 | f32_bits_22_23=0b01)         [ value = (inst_start & ~3) + (f32_gen4_dop_U6 << 1);]                    						        { export *[ram]:4 value; }
+f32_gen4_lp_U7_S13: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bits_22_23=0b10
+  [ value = ((inst_start & ~3) + (f32_gen4_dop_S_6_11 << 7) + (f32_gen4_dop_S_5_0 << 1)) & 0xffffffff;
+    loopBack = (f32_gen4_dop_S_6_11 << 7) + (f32_gen4_dop_S_5_0 << 1) - (inst_start & 3) - 4; globalset(value,loopBack); ] { export *[ram]:4 value; }
+f32_gen4_lp_U7_S13: value is f32_gen4_dop_U6 & (f32_bits_22_23=0b11 | f32_bits_22_23=0b01)
+  [ value = ((inst_start & ~3) + (f32_gen4_dop_U6 << 1)) & 0xffffffff;
+    loopBack = (f32_gen4_dop_U6 << 1) - (inst_start & 3) - 4; globalset(value,loopBack); ] { export *[ram]:4 value; }
 
 f32_gen4_dbnz_S13: 	value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0             [ value = (inst_start & ~3) + (f32_gen4_dop_S_6_11 << 7) + (f32_gen4_dop_S_5_0<<1);]                      { export *[ram]:4 value; }
 
@@ -3858,15 +3892,15 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # LP     u7  00100RRR01101000 RRRRuuuuuuRRRRRR
 # LP     s13 00100RRR10101000 RRRRssssssSSSSSS
 
-:lp^f32_ccv f32_gen4_lp_U7_S13  is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101000 & f32_gen4_lp_U7_S13 & f32_ccv [ loopEnd = 1; globalset(f32_gen4_lp_U7_S13, loopEnd); ] {
+:lp^f32_ccv f32_gen4_lp_U7_S13  is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101000 & f32_gen4_lp_U7_S13 & f32_ccv [ loopEnd=1; loopStatic=1; globalset(f32_gen4_lp_U7_S13,loopEnd); globalset(f32_gen4_lp_U7_S13,loopStatic); ] {
   # LPcc: when the condition is false the loop body is skipped: jump to the loop end, LP_START/LP_END unchanged.
   local cond:1 = f32_ccv;
   if (cond != 0:1) goto <enter>;
-  local skip:4 = &f32_gen4_lp_U7_S13;
-  goto [skip];
+  goto f32_gen4_lp_U7_S13;
 <enter>
   LP_START = inst_next;
   LP_END = &f32_gen4_lp_U7_S13;
+  STATUS32 = STATUS32 & 0xffffefff; # taken LP clears the loop-inhibit bit L
 }
 
 #:lp^f32_cc f32_gen4_lp_U7_S13  is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101000 & f32_gen4_lp_U7_S13 & f32_cc {
@@ -4779,28 +4813,42 @@ dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & (f32_B
 # SR b,[c]
 # SR b,[u6]  00100bbb01101011RBBBuuuuuuRRRRRR
 # SR b,[s12] 00100bbb10101011RBBBssssssSSSSSS
-f32_aux_C_U6_S12_src: limm      is f32_C=0b111110 		& (f32_bits_22_23=0b00 | (f32_bits_22_23=0b11 & f32_bit5=0b0)); limm 																			{ local value:4 = limm << 2; export *[const]:4 value; }
-f32_aux_C_U6_S12_src: f32_C    	is f32_C 				& (f32_bits_22_23=0b00 | (f32_bits_22_23=0b11 & f32_bit5=0b0))          																		{ local value:4 = f32_C << 2; export *[const]:4 value; }
-f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_U6 		& (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1))       	[ value = f32_gen4_dop_U6 << 2;]										{ export *[const]:4 value; }
-f32_aux_C_U6_S12_src: value  	is f32_gen4_dop_S_6_11 	& f32_gen4_dop_S_5_0 & f32_bits_22_23=0b10            					[ value = (f32_gen4_dop_S_6_11 << 8) + (f32_gen4_dop_S_5_0 << 2);]      { export *[const]:4 value; }
+# In the register form, C supplies the auxiliary index as a register VALUE,
+# not the encoded register number. Auxiliary memory uses byte addresses.
+f32_aux_C_U6_S12_src: f32_C_U6_S12_src is (f32_bits_22_23=0b00 | (f32_bits_22_23=0b11 & f32_bit5=0b0)) ... & f32_C_U6_S12_src {
+  local value:4 = f32_C_U6_S12_src << 2; export value;
+}
+f32_aux_C_U6_S12_src: value is f32_gen4_dop_U6 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1))
+  [value=f32_gen4_dop_U6 << 2;] { export *[const]:4 value; }
+f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bits_22_23=0b10
+  [value=(f32_gen4_dop_S_6_11 << 8) + (f32_gen4_dop_S_5_0 << 2);] { export *[const]:4 value; }
 
-:sr f32_B_src, [f32_aux_C_U6_S12_src]          is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011) ... & f32_B_src & f32_aux_C_U6_S12_src {
+# A register-valued auxiliary index may select LP_END at runtime.
+:sr f32_B_src, [f32_aux_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & (f32_bits_22_23=0b00 | (f32_bits_22_23=0b11 & f32_bit5=0b0))) ... & f32_B_src & f32_aux_C_U6_S12_src [loopDynamic=1; globalset(inst_next,loopDynamic);] {
+  *[AUX_REGS_BASE]:4 (f32_aux_C_U6_S12_src:4) = f32_B_src;
+}
+:sr f32_B_src, [f32_aux_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & (f32_bits_22_23=0b01 | f32_bits_22_23=0b10 | (f32_bits_22_23=0b11 & f32_bit5=0b1))) ... & f32_B_src & f32_aux_C_U6_S12_src {
   *[AUX_REGS_BASE]:4 (f32_aux_C_U6_S12_src:4) = f32_B_src;
 }
 
-:sr.lp_end f32_B_src, [f32_C_U6_S12_src]   is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_U6=0b000011 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1))) ... & f32_B_src & f32_C_U6_S12_src [loopEnd = 1; globalset(f32_B_src, loopEnd);]{
+# A literal LP_END value is a real static address. A source register's encoding
+# is never an address at which globalset can mark a hardware-loop endpoint.
+:sr.lp_end limm, [0x3] is F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 &
+  ((f32_gen4_dop_U6=0b000011 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1))) |
+   (f32_gen4_dop_S_6_11=0 & f32_gen4_dop_S_5_0=3 & f32_bits_22_23=0b10)); limm
+  [loopEnd=1; loopStatic=0; loopDynamic=0; globalset(inst_next,loopDynamic); globalset(limm,loopEnd); globalset(limm,loopStatic);] {
+  LP_END = limm;
+}
+:sr.lp_end f32_B_src, [f32_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_U6=3 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1))) ... & f32_B_src & f32_C_U6_S12_src [loopDynamic=1; globalset(inst_next,loopDynamic);] {
   LP_END = f32_B_src;
 }
-
-:sr.lp_end f32_B_src, [f32_C_U6_S12_src]   is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_S_6_11=0b000000 & f32_gen4_dop_S_5_0=0b000011 & f32_bits_22_23=0b10) ... & f32_B_src & f32_C_U6_S12_src [loopEnd = 1; globalset(f32_B_src, loopEnd);]{
+:sr.lp_end f32_B_src, [f32_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_S_6_11=0 & f32_gen4_dop_S_5_0=3 & f32_bits_22_23=0b10) ... & f32_B_src & f32_C_U6_S12_src [loopDynamic=1; globalset(inst_next,loopDynamic);] {
   LP_END = f32_B_src;
 }
-
-:sr.lp_start f32_B_src, [f32_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_U6=0b000010 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1))) ... & f32_B_src & f32_C_U6_S12_src  {
+:sr.lp_start f32_B_src, [f32_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_U6=2 & (f32_bits_22_23=0b01 | (f32_bits_22_23=0b11 & f32_bit5=0b1))) ... & f32_B_src & f32_C_U6_S12_src {
   LP_START = f32_B_src;
 }
-
-:sr.lp_start f32_B_src, [f32_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_S_6_11=0b000000 & f32_gen4_dop_S_5_0=0b000010 & f32_bits_22_23=0b10) ... & f32_B_src & f32_C_U6_S12_src {
+:sr.lp_start f32_B_src, [f32_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & f32_gen4_dop_S_6_11=0 & f32_gen4_dop_S_5_0=2 & f32_bits_22_23=0b10) ... & f32_B_src & f32_C_U6_S12_src {
   LP_START = f32_B_src;
 }
 
