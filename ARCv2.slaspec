@@ -4225,6 +4225,70 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
   V = mult[63,1] != mult[62,1];
 }
 
+# --------------------------------------------- MPYWHL / MPYWHUL ---------------------------------------------
+# ARCv2 DSP 32x16 integer multiply (PRM v6359-001, pp. 1622-1626).
+# All products fit in 64 bits. With guard bits enabled, extend the wide
+# accumulator into ACC0_GHI.GUARD while preserving its status bits.
+macro STORE_DSP_MUL_PRODUCT(product) {
+  local high:8 = product >> 32;
+  ACC0_LO = product:4;
+  ACC0_HI = high:4;
+  if ((DSP_CTRL & 4) == 0) goto <guard_done>;
+  local guard:4 = zext(product s< 0:8) * 0xff;
+  ACC0_GHI = (ACC0_GHI & 0xffffff00) | guard;
+<guard_done>
+}
+
+# LP_COUNT is not a legal DSP multiply destination. Code 62 is the null
+# destination and uses the same writable sink as the other ALU instructions.
+dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A!=0b111100 & f32_A_B_dst { export f32_A_B_dst; }
+dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & (f32_B_3_5!=0b111 | f32_B7_b_0_2!=0b100) & f32_A_B_dst { export f32_A_B_dst; }
+
+:mpywhl^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  STORE_DSP_MUL_PRODUCT(product);
+  dsp_mul_dst = product:4;
+}
+
+:mpywhl^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  STORE_DSP_MUL_PRODUCT(product);
+  dsp_mul_dst = product:4;
+  local truncated:8 = sext(product:4);
+  Z = product:4 == 0:4;
+  N = product s< 0:8;
+  V = V | (product != truncated);
+}
+
+:mpywhul^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  STORE_DSP_MUL_PRODUCT(product);
+  dsp_mul_dst = product:4;
+}
+
+:mpywhul^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  STORE_DSP_MUL_PRODUCT(product);
+  dsp_mul_dst = product:4;
+  local high:8 = product >> 32;
+  Z = product:4 == 0:4;
+  # The MPYWHUL STATUS32 table specifies N=0, as for MPYU.
+  N = 0;
+  V = V | (high != 0:8);
+}
+
 # --------------------------------------------- MPYUW ---------------------------------------------
 # MPYUW<.f>      a,b,c   00100bbb00011111FBBBCCCCCCAAAAAA
 # MPYUW<.f>      a,b,u6  00100bbb01011111FBBBuuuuuuAAAAAA
