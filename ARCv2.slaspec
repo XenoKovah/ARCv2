@@ -662,6 +662,9 @@ define register offset=0x120 size=1 [ IE S US AD RB ES SC DZ L Z N C V U DE AE E
 define register offset=0x154 size=4 [ contextreg ];
 # Synthetic writable sink for ARC destination code 62, which discards its result.
 define register offset=0x174 size=4 [ zero_dst_sink ];
+define register offset=0x178 size=8 [ zero_wide_dst_sink ];
+# Little-endian core view of the wide DSP accumulator (PRM p. 1358).
+define register offset=0x00 size=8 [ r0r1 r2r3 r4r5 r6r7 r8r9 r10r11 r12r13 r14r15 r16r17 r18r19 r20r21 r22r23 r24r25 r26r27 r28r29 r30r31 r32r33 r34r35 r36r37 r38r39 r40r41 r42r43 r44r45 r46r47 r48r49 r50r51 r52r53 r54r55 r56r57 acc ];
 # Return target of RTIE (exception/interrupt return), which depends on processor state
 define pcodeop interrupt_return_address;
 
@@ -671,6 +674,7 @@ define context contextreg
   loopStatic = (2,2) noflow
   loopBack = (3,16) signed noflow
   loopDynamic = (17,17)
+  dspShiftLimited = (18,18) # 0: DSP_ACCSHIFT=full (default), 1: limited
 ;
 
 # LP's signed relative displacement fits in 14 context bits, including the
@@ -724,6 +728,35 @@ macro UPDATE_FLAGS_ZN(value) {
   Z = (value == 0:4);
   N = value s< 0:4;
   #N = value[31,1]; #Alternative way of getting N bit
+}
+
+# ACC0_LO/HI mirror r58/r59 in this little-endian language. Keep the core
+# registers canonical, including writes by ordinary MOV/ALU instructions.
+macro READ_AUX_REGISTER(addr, dest) {
+  if (addr == 0x1600) goto <low>;
+  if (addr == 0x1608) goto <high>;
+  dest = *[AUX_REGS_BASE]:4 addr;
+  goto <done>;
+<low>
+  dest = accl;
+  goto <done>;
+<high>
+  dest = acch;
+<done>
+}
+
+macro WRITE_AUX_REGISTER(addr, value) {
+  local data:4 = value;
+  *[AUX_REGS_BASE]:4 addr = data;
+  if (addr == 0x1600) goto <low>;
+  if (addr == 0x1608) goto <high>;
+  goto <done>;
+<low>
+  accl = data;
+  goto <done>;
+<high>
+  acch = data;
+<done>
 }
 
 # flags before an addition
@@ -893,6 +926,15 @@ define token instr32 (32)
   f32_bit15                     = (31, 31)
   f32_bit5                      = (21, 21)                                                        
   f32_bit4                      = (20, 20)   
+  f32_wide_A                    = (16, 21)
+  f32_wide_B0                   = (8, 10)
+  f32_wide_B1                   = (8, 10)
+  f32_wide_B2                   = (8, 10)
+  f32_wide_B3                   = (8, 10)
+  f32_wide_B4                   = (8, 10)
+  f32_wide_B5                   = (8, 10)
+  f32_wide_B6                   = (8, 10)
+  f32_wide_B7                   = (8, 10)
   f32_bit0                      = (16, 16)                                                     
                                                         
   f32_br0_S_1_10                = (1, 10)   
@@ -926,7 +968,6 @@ define token instr32 (32)
   f32_br1_branch_prediction_bit = (19,19)  
 
   f32_A                         = (16, 21)
-  f32_A_ext5					= (16, 21)
   f32_ld_offset_X               = (22, 22)
   f32_ld_offset_ZZ              = (23, 24)
   f32_ld_offset_ZZ_cp           = (23, 24)
@@ -994,6 +1035,16 @@ attach variables [ f32_B4_b_0_2 ] [r32 r33 r34  r35  r36          r37 r38     r3
 attach variables [ f32_B5_b_0_2 ] [r40 r41 r42  r43  r44          r45 r46     r47 ];
 attach variables [ f32_B6_b_0_2 ] [r48 r49 r50  r51  r52          r53 r54     r55 ];
 attach variables [ f32_B7_b_0_2 ] [r56 r57 accl acch r60_lp_count _   _       _ ];
+
+attach variables [ f32_wide_A ] [ r0r1 _ r2r3 _ r4r5 _ r6r7 _ r8r9 _ r10r11 _ r12r13 _ r14r15 _ r16r17 _ r18r19 _ r20r21 _ r22r23 _ r24r25 _ r26r27 _ r28r29 _ r30r31 _ r32r33 _ r34r35 _ r36r37 _ r38r39 _ r40r41 _ r42r43 _ r44r45 _ r46r47 _ r48r49 _ r50r51 _ r52r53 _ r54r55 _ r56r57 _ acc _ _ _ zero_wide_dst_sink _ ];
+attach variables [ f32_wide_B0 ] [ r0r1 _ r2r3 _ r4r5 _ r6r7 _ ];
+attach variables [ f32_wide_B1 ] [ r8r9 _ r10r11 _ r12r13 _ r14r15 _ ];
+attach variables [ f32_wide_B2 ] [ r16r17 _ r18r19 _ r20r21 _ r22r23 _ ];
+attach variables [ f32_wide_B3 ] [ r24r25 _ r26r27 _ r28r29 _ r30r31 _ ];
+attach variables [ f32_wide_B4 ] [ r32r33 _ r34r35 _ r36r37 _ r38r39 _ ];
+attach variables [ f32_wide_B5 ] [ r40r41 _ r42r43 _ r44r45 _ r46r47 _ ];
+attach variables [ f32_wide_B6 ] [ r48r49 _ r50r51 _ r52r53 _ r54r55 _ ];
+attach variables [ f32_wide_B7 ] [ r56r57 _ acc _ _ _ zero_wide_dst_sink _ ];
 
 attach variables [ f32_A f32_C ] [r0  r1  r2   r3   r4            r5    r6  r7
                                   r8  r9  r10  r11  r12           r13   r14 r15
@@ -2099,6 +2150,10 @@ with : F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b00000 {
   f16_b = f16_b_cp | f16_c;
 } 
 
+:sexh_s f16_b, f16_c is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01110 & f16_b & f16_c {
+  f16_b = sext(f16_c:2);
+}
+
 :sexb_s f16_b, f16_c            is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01101 & f16_b & f16_c { 
   f16_b = sext(f16_c:1);
 } 
@@ -2704,13 +2759,13 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 #BBIT0<.d><.T> b,c,s9  00001bbbsssssss1 SBBBCCCCCCN0Y110
 #BBIT0<.d><.T> b,u6,s9 00001bbbsssssss1 SBBBuuuuuuN1Y110
 
-:bbit0^f32_br1_branch_prediction_bit   		f32_B_dst, f32_br1_C_U6_src, f32_br1_S9   	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b110 & f32_bit16=0b1 & f32_bit5=0b0 & f32_br1_branch_prediction_bit & f32_B_dst & f32_br1_S9) ... & f32_br1_C_U6_src {
-  if ((f32_B_dst & (1:4 << f32_br1_C_U6_src[0,5])) == 0:4) goto f32_br1_S9;
+:bbit0^f32_br1_branch_prediction_bit   		f32_B_src, f32_br1_C_U6_src, f32_br1_S9   	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b110 & f32_bit16=0b1 & f32_bit5=0b0 & f32_br1_branch_prediction_bit & f32_br1_S9) ... & f32_B_src & f32_br1_C_U6_src {
+  if ((f32_B_src & (1:4 << f32_br1_C_U6_src[0,5])) == 0:4) goto f32_br1_S9;
 }
 
-:bbit0.d^f32_br1_branch_prediction_bit 	f32_B_dst, f32_br1_C_U6_src, f32_br1_S9 	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b110 & f32_bit16=0b1 & f32_bit5=0b1 & f32_br1_branch_prediction_bit & f32_B_dst & f32_br1_S9) ... & f32_br1_C_U6_src {
+:bbit0.d^f32_br1_branch_prediction_bit 	f32_B_src, f32_br1_C_U6_src, f32_br1_S9 	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b110 & f32_bit16=0b1 & f32_bit5=0b1 & f32_br1_branch_prediction_bit & f32_br1_S9) ... & f32_B_src & f32_br1_C_U6_src {
   
-  local c:1 = ((f32_B_dst & (1:4 << f32_br1_C_U6_src[0,5])) == 0:4);
+  local c:1 = ((f32_B_src & (1:4 << f32_br1_C_U6_src[0,5])) == 0:4);
   
   delayslot(1);
   
@@ -2724,13 +2779,13 @@ with : F16_MAJOR_OPCODE=$(F16_BCC) & f16_bit9=0b1 & f16_bit10=0b1 {
 #BBIT1<.d><.T> b,c,s9  00001bbbsssssss1 SBBBCCCCCCN0Y111
 #BBIT1<.d><.T> b,u6,s9 00001bbbsssssss1 SBBBuuuuuuN1Y111
 
-:bbit1^f32_br1_branch_prediction_bit   		f32_B_dst, f32_br1_C_U6_src, f32_br1_S9   	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b111 & f32_bit16=0b1 & f32_bit5=0b0 & f32_br1_branch_prediction_bit & f32_B_dst & f32_br1_S9) ... & f32_br1_C_U6_src {
-  if ((f32_B_dst & (1:4 << f32_br1_C_U6_src[0,5])) != 0:4) goto f32_br1_S9;
+:bbit1^f32_br1_branch_prediction_bit   		f32_B_src, f32_br1_C_U6_src, f32_br1_S9   	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b111 & f32_bit16=0b1 & f32_bit5=0b0 & f32_br1_branch_prediction_bit & f32_br1_S9) ... & f32_B_src & f32_br1_C_U6_src {
+  if ((f32_B_src & (1:4 << f32_br1_C_U6_src[0,5])) != 0:4) goto f32_br1_S9;
 }
 
-:bbit1.d^f32_br1_branch_prediction_bit 	f32_B_dst, f32_br1_C_U6_src, f32_br1_S9 	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b111 & f32_bit16=0b1 & f32_bit5=0b1 & f32_br1_branch_prediction_bit & f32_B_dst & f32_br1_S9) ... & f32_br1_C_U6_src {
+:bbit1.d^f32_br1_branch_prediction_bit 	f32_B_src, f32_br1_C_U6_src, f32_br1_S9 	is (F32_MAJOR_OPCODE=$(F32_BR1) & f32_br1_i_0_2=0b111 & f32_bit16=0b1 & f32_bit5=0b1 & f32_br1_branch_prediction_bit & f32_br1_S9) ... & f32_B_src & f32_br1_C_U6_src {
   
-  local c:1 = ((f32_B_dst & (1:4 << f32_br1_C_U6_src[0,5])) != 0:4);
+  local c:1 = ((f32_B_src & (1:4 << f32_br1_C_U6_src[0,5])) != 0:4);
   
   delayslot(1);
   
@@ -3884,7 +3939,7 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :ldi     f32_B_dst, [f32_C_U6_S12_src] 	is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b100110 & f32_B_dst ) ... & f32_C_U6_S12_src {
   local addr:4 = (f32_C_U6_S12_src << 2);
-  f32_B_dst = *[AUX_REGS_BASE]:4 addr;  	
+  READ_AUX_REGISTER(addr, f32_B_dst);
 }
 
 # --------------------------------------------- LP ---------------------------------------------
@@ -3918,7 +3973,7 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 
 :lr f32_B_dst, [f32_C_U6_S12_src]                          is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_sop_bits_16_21=0b101010 & f32_B_dst & f32_bit_F) ... & f32_C_U6_S12_src{
   local addr:4 = (f32_C_U6_S12_src << 2);
-  f32_B_dst = *[AUX_REGS_BASE]:4 addr;
+  READ_AUX_REGISTER(addr, f32_B_dst);
 }
 
 # --------------------------------------------- LSR ---------------------------------------------
@@ -4264,9 +4319,9 @@ f32_gen4_and: "" is (f32_bit_F=0b1 & (((f32_bits_22_23=0b10 | f32_bits_22_23=0b1
 # All products fit in 64 bits. With guard bits enabled, extend the wide
 # accumulator into ACC0_GHI.GUARD while preserving its status bits.
 macro STORE_DSP_MUL_PRODUCT(product) {
-  local high:8 = product >> 32;
-  ACC0_LO = product:4;
-  ACC0_HI = high:4;
+  acc = product;
+  ACC0_LO = accl;
+  ACC0_HI = acch;
   if ((DSP_CTRL & 4) == 0) goto <guard_done>;
   local guard:4 = zext(product s< 0:8) * 0xff;
   ACC0_GHI = (ACC0_GHI & 0xffffff00) | guard;
@@ -4278,13 +4333,419 @@ macro STORE_DSP_MUL_PRODUCT(product) {
 dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A!=0b111100 & f32_A_B_dst { export f32_A_B_dst; }
 dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & (f32_B_3_5!=0b111 | f32_B7_b_0_2!=0b100) & f32_A_B_dst { export f32_A_B_dst; }
 
+# 64-bit writeback aliases share the core register storage. Unattached odd
+# encodings and r60 reject illegal destinations; code 62 is the discard sink.
+dsp_wide_B: f32_wide_B0 is f32_B_3_5=0 & f32_wide_B0 { export f32_wide_B0; }
+dsp_wide_B: f32_wide_B1 is f32_B_3_5=1 & f32_wide_B1 { export f32_wide_B1; }
+dsp_wide_B: f32_wide_B2 is f32_B_3_5=2 & f32_wide_B2 { export f32_wide_B2; }
+dsp_wide_B: f32_wide_B3 is f32_B_3_5=3 & f32_wide_B3 { export f32_wide_B3; }
+dsp_wide_B: f32_wide_B4 is f32_B_3_5=4 & f32_wide_B4 { export f32_wide_B4; }
+dsp_wide_B: f32_wide_B5 is f32_B_3_5=5 & f32_wide_B5 { export f32_wide_B5; }
+dsp_wide_B: f32_wide_B6 is f32_B_3_5=6 & f32_wide_B6 { export f32_wide_B6; }
+dsp_wide_B: f32_wide_B7 is f32_B_3_5=7 & f32_wide_B7 { export f32_wide_B7; }
+dsp_wide_dst: f32_wide_A is (f32_bits_22_23=0 | f32_bits_22_23=1) & f32_wide_A { export f32_wide_A; }
+dsp_wide_dst: dsp_wide_B is (f32_bits_22_23=2 | f32_bits_22_23=3) & dsp_wide_B { export dsp_wide_B; }
+
+# Unsigned 64-bit products can have bit 63 set without a negative guard.
+macro STORE_DSP_UNSIGNED_PRODUCT(product) {
+  acc = product;
+  ACC0_LO = accl;
+  ACC0_HI = acch;
+  if ((DSP_CTRL & 4) == 0) goto <done>;
+  ACC0_GHI = ACC0_GHI & 0xffffff00;
+<done>
+}
+
+# Preserve the complete 64/72-bit accumulator and compute overflow before
+# truncation. Integer operations do not alter the fractional guard/status bits.
+macro ADD_DSP_PRODUCT(product, signed_op, result, guard_result, negative, overflow) {
+  local prior:8 = acc;
+  result = prior + product;
+  local carry_out:1 = carry(prior, product);
+  guard_result = ACC0_GHI:1;
+  negative = result s< 0:8;
+  overflow = carry_out;
+  if (signed_op == 0) goto <width>;
+  overflow = scarry(prior, product);
+<width>
+  if ((DSP_CTRL & 4) == 0) goto <done>;
+  local prior_guard:2 = zext(ACC0_GHI:1);
+  local product_guard:2 = 0;
+  if (signed_op == 0) goto <add_guard>;
+  prior_guard = sext(ACC0_GHI:1);
+  product_guard = -zext(product s< 0:8);
+<add_guard>
+  local guard_sum:2 = prior_guard + product_guard + zext(carry_out);
+  guard_result = guard_sum:1;
+  negative = guard_result s< 0:1;
+  overflow = guard_sum > 255;
+  if (signed_op == 0) goto <done>;
+  overflow = (guard_sum s< -128) || (guard_sum s> 127);
+<done>
+}
+
+macro STORE_DSP_SUM(result, guard_result) {
+  acc = result;
+  ACC0_LO = accl;
+  ACC0_HI = acch;
+  if ((DSP_CTRL & 4) == 0) goto <done>;
+  ACC0_GHI = (ACC0_GHI & 0xffffff00) | zext(guard_result);
+<done>
+}
+
+:mpyd^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x18 & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  dsp_wide_dst = product;
+  STORE_DSP_MUL_PRODUCT(product);
+}
+
+:mpyd^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x18 & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  dsp_wide_dst = product;
+  STORE_DSP_MUL_PRODUCT(product);
+  V = 0;
+  N = product s< 0:8;
+}
+
+:mpydu^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x19 & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  dsp_wide_dst = product;
+  STORE_DSP_UNSIGNED_PRODUCT(product);
+}
+
+:mpydu^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x19 & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  dsp_wide_dst = product;
+  STORE_DSP_UNSIGNED_PRODUCT(product);
+  V = 0;
+}
+
+:mac^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0e & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+}
+
+:mac^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0e & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+  V = V | overflow;
+  N = negative;
+}
+
+:macu^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0f & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+}
+
+:macu^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0f & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+  V = V | overflow;
+}
+
+:macwhul^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0x1f & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+}
+
+:macwhul^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0x1f & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+  V = V | overflow;
+}
+
+# SETACC ignores its destination. Raw guard writes preserve status bits;
+# formatted writes initialize signed/unsigned integer or fractional accumulators.
+:setacc^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x0d & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local value:4 = f32_B_src;
+  local control:4 = f32_C_U6_S12_src;
+  local mode:4 = (control >> 8) & 15;
+  local sign:4 = -zext(value s< 0:4);
+  local fractional:1 = 0;
+  if ((control & 1) == 0) goto <raw_write>;
+  if (mode >= 12) goto <done>;
+  if (mode < 8) goto <signed_mode>;
+  mode = mode - 8;
+  sign = 0;
+  goto <format_write>;
+<signed_mode>
+  if (mode < 4) goto <format_write>;
+  mode = mode - 4;
+  fractional = 1;
+<format_write>
+  local formatted:4 = value;
+  if (mode == 0) goto <wide_write>;
+  if (fractional == 0) goto <lane_write>;
+  if ((DSP_CTRL & 8) != 0) goto <lane_write>;
+  formatted = value s>> 1;
+<lane_write>
+  if (mode == 2) goto <high_write>;
+  accl = formatted;
+  if ((DSP_CTRL & 4) == 0) goto <after_low>;
+  ACC0_GLO = (ACC0_GLO & 0xffffff00) | (sign & 255);
+<after_low>
+  if (mode == 1) goto <done>;
+<high_write>
+  acch = formatted;
+  if ((DSP_CTRL & 4) == 0) goto <done>;
+  ACC0_GHI = (ACC0_GHI & 0xffffff00) | (sign & 255);
+  goto <done>;
+<wide_write>
+  accl = value;
+  acch = sign;
+  if (fractional == 0) goto <wide_guard>;
+  if ((DSP_CTRL & 8) != 0) goto <pre_shift>;
+  acc = sext(value) << 31;
+  goto <wide_guard>;
+<pre_shift>
+  accl = 0;
+  acch = value;
+<wide_guard>
+  if ((DSP_CTRL & 4) == 0) goto <done>;
+  ACC0_GHI = (ACC0_GHI & 0xffffff00) | (sign & 255);
+  goto <done>;
+<raw_write>
+  mode = mode & 3;
+  if (mode == 1) goto <raw_high>;
+  if (mode == 2) goto <raw_low_guard>;
+  if (mode == 3) goto <raw_high_guard>;
+  accl = value;
+  goto <done>;
+<raw_high>
+  acch = value;
+  goto <done>;
+<raw_low_guard>
+  ACC0_GLO = (ACC0_GLO & 0xffffff00) | (value & 255);
+  goto <done>;
+<raw_high_guard>
+  ACC0_GHI = (ACC0_GHI & 0xffffff00) | (value & 255);
+<done>
+  ACC0_LO = accl;
+  ACC0_HI = acch;
+}
+
+dsp_shift_limit: "full" is dspShiftLimited=0 { export 72:4; }
+dsp_shift_limit: "limited" is dspShiftLimited=1 { export 8:4; }
+
+macro CLAMP_DSP_SHIFT(value, limit, amount) {
+  amount = sext(value);
+  if (amount s>= -limit) goto <above_min>;
+  amount = -limit;
+<above_min>
+  if (amount s<= limit) goto <done>;
+  amount = limit;
+<done>
+}
+
+macro SHIFT_DSP_LANE(value, guard_reg, amount) {
+  local lane:8 = sext(value);
+  if ((DSP_CTRL & 4) == 0) goto <shift>;
+  lane = (sext(guard_reg:1) << 32) | zext(value);
+<shift>
+  if (amount s< 0) goto <right>;
+  lane = lane << amount;
+  goto <store>;
+<right>
+  lane = lane s>> -amount;
+<store>
+  value = lane:4;
+  if ((DSP_CTRL & 4) == 0) goto <done>;
+  local upper:8 = lane >> 32;
+  guard_reg = (guard_reg & 0xffffff00) | zext(upper:1);
+<done>
+}
+
+macro SHIFT_DSP_WIDE(amount) {
+  local old:8 = acc;
+  local result:8;
+  local new_guard:1 = ACC0_GHI:1;
+  local guard_value:8 = sext(ACC0_GHI:1);
+  if (amount s< 0) goto <right>;
+  result = old << amount;
+  if ((DSP_CTRL & 4) == 0) goto <store>;
+  if (amount >= 64) goto <large_left>;
+  local high_left:8 = (zext(new_guard) << amount) | (old >> (64 - amount));
+  new_guard = high_left:1;
+  goto <store>;
+<large_left>
+  local high_large:8 = old << (amount - 64);
+  new_guard = high_large:1;
+  goto <store>;
+<right>
+  local distance:4 = -amount;
+  result = old s>> distance;
+  if ((DSP_CTRL & 4) == 0) goto <store>;
+  if (distance >= 64) goto <large_right>;
+  result = (old >> distance) | (guard_value << (64 - distance));
+  goto <right_guard>;
+<large_right>
+  result = guard_value s>> (distance - 64);
+<right_guard>
+  local high_right:8 = guard_value s>> distance;
+  new_guard = high_right:1;
+<store>
+  STORE_DSP_SUM(result, new_guard);
+}
+
+:aslacc f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b111111 & f32_bit_F=0 & f32_B_3_5=0 & f32_B0_b_0_2=0 & (f32_bits_22_23=1 | (f32_bits_22_23=0 & f32_C!=60)) & dsp_shift_limit) ... & f32_C_U6_src {
+  local control:4 = f32_C_U6_src;
+  local mode:4 = (control >> 8) & 3;
+  local amount:4;
+  CLAMP_DSP_SHIFT(control:1, dsp_shift_limit, amount);
+  if (mode == 0) goto <wide_shift>;
+  if (mode == 2) goto <high_shift>;
+  SHIFT_DSP_LANE(accl, ACC0_GLO, amount);
+  if (mode == 1) goto <done>;
+  local high_control:4 = control >> 16;
+  CLAMP_DSP_SHIFT(high_control:1, dsp_shift_limit, amount);
+<high_shift>
+  SHIFT_DSP_LANE(acch, ACC0_GHI, amount);
+  goto <done>;
+<wide_shift>
+  SHIFT_DSP_WIDE(amount);
+<done>
+  ACC0_LO = accl;
+  ACC0_HI = acch;
+}
+
+:vrep2hl f32_B_dst, f32_C_U6_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_sop_bits_16_21=0b101111 & f32_gen4_sop_i=0b100010 & f32_bit_F=0 & (f32_B_3_5!=7 | f32_B7_b_0_2!=4) & f32_B_dst) ... & f32_C_U6_src {
+  local value:4 = f32_C_U6_src;
+  f32_B_dst = (value << 16) | (value & 0xffff);
+}
+
+:macd^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1a & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
+  dsp_wide_dst = result;
+  STORE_DSP_SUM(result, guard_result);
+}
+
+:macd^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1a & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
+  dsp_wide_dst = result;
+  STORE_DSP_SUM(result, guard_result);
+  V = V | overflow;
+  N = negative;
+}
+
+:macdu^f32_cc dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1b & f32_bit_F=0 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
+  dsp_wide_dst = result;
+  STORE_DSP_SUM(result, guard_result);
+}
+
+:macdu^f32_cc^".f" dsp_wide_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_gen4_dop_i=0x1b & f32_bit_F=1 & f32_cc & dsp_wide_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  build f32_cc;
+  local b:8 = zext(f32_B_src);
+  local c:8 = zext(f32_C_U6_S12_src);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 0:1, result, guard_result, negative, overflow);
+  dsp_wide_dst = result;
+  STORE_DSP_SUM(result, guard_result);
+  V = V | overflow;
+}
+
 :mpywhl^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
   build f32_cc;
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
-  STORE_DSP_MUL_PRODUCT(product);
   dsp_mul_dst = product:4;
+  STORE_DSP_MUL_PRODUCT(product);
 }
 
 :mpywhl^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011100 & f32_bit_F=0b1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4292,8 +4753,8 @@ dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & (f32_B
   local b:8 = sext(f32_B_src);
   local c:8 = sext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
-  STORE_DSP_MUL_PRODUCT(product);
   dsp_mul_dst = product:4;
+  STORE_DSP_MUL_PRODUCT(product);
   local truncated:8 = sext(product:4);
   Z = product:4 == 0:4;
   N = product s< 0:8;
@@ -4305,8 +4766,8 @@ dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & (f32_B
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
-  STORE_DSP_MUL_PRODUCT(product);
   dsp_mul_dst = product:4;
+  STORE_DSP_MUL_PRODUCT(product);
 }
 
 :mpywhul^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0b011110 & f32_bit_F=0b1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
@@ -4314,8 +4775,8 @@ dsp_mul_dst: f32_A_B_dst is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & (f32_B
   local b:8 = zext(f32_B_src);
   local c:8 = zext(f32_C_U6_S12_src:2);
   local product:8 = b * c;
-  STORE_DSP_MUL_PRODUCT(product);
   dsp_mul_dst = product:4;
+  STORE_DSP_MUL_PRODUCT(product);
   local high:8 = product >> 32;
   Z = product:4 == 0:4;
   # The MPYWHUL STATUS32 table specifies N=0, as for MPYU.
@@ -4825,10 +5286,12 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 
 # A register-valued auxiliary index may select LP_END at runtime.
 :sr f32_B_src, [f32_aux_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & (f32_bits_22_23=0b00 | (f32_bits_22_23=0b11 & f32_bit5=0b0))) ... & f32_B_src & f32_aux_C_U6_S12_src [loopDynamic=1; globalset(inst_next,loopDynamic);] {
-  *[AUX_REGS_BASE]:4 (f32_aux_C_U6_S12_src:4) = f32_B_src;
+  local addr:4 = f32_aux_C_U6_S12_src;
+  WRITE_AUX_REGISTER(addr, f32_B_src);
 }
 :sr f32_B_src, [f32_aux_C_U6_S12_src] is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101011 & (f32_bits_22_23=0b01 | f32_bits_22_23=0b10 | (f32_bits_22_23=0b11 & f32_bit5=0b1))) ... & f32_B_src & f32_aux_C_U6_S12_src {
-  *[AUX_REGS_BASE]:4 (f32_aux_C_U6_S12_src:4) = f32_B_src;
+  local addr:4 = f32_aux_C_U6_S12_src;
+  WRITE_AUX_REGISTER(addr, f32_B_src);
 }
 
 # A literal LP_END value is a real static address. A source register's encoding
@@ -5897,63 +6360,6 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 
 
 
-
-
-# ARCv2DSP ISA
-
-#MPYDU<.f>      a,b,c   00101bbb00011001FBBBCCCCCCAAAAAA
-#MPYDU<.f>      a,b,u6  00101bbb01011001FBBBuuuuuuAAAAAA
-#MPYDU<.f>      b,b,s12 00101bbb10011001FBBBssssssSSSSSS
-#MPYDU<.cc><.f> b,b,c   00101bbb11011001FBBBCCCCCC0QQQQQ
-#MPYDU<.cc><.f> b,b,u6  00101bbb11011001FBBBuuuuuu1QQQQQ
-
-define register offset=0x00 size=8 [
-    RR0  _  RR2  _  RR4  _  RR6  _  RR8  _  RR10       _         RR12             _           RR14         _
-    RR16 _  RR18 _  RR20 _  RR22 _  RR24 _  RGP        _         RSP              _           RR30         _
-    RR32 _  RR34 _  RR36 _  RR38 _  RR40 _  RR42       _         RR44             _           RR46         _
-    RR48 _  RR50 _  RR52 _  RR54 _  RR56 _  RMMID      _    	   RR60_LP_COUNT    _           RR62LIMM     _
-];
-
-define register offset=0x04 size=8 [
-    RR1  _  RR3  _  RR5  _  RR7  _  RR9  _  RR11       _         RR13             _           RR15         _
-    RR17 _  RR19 _  RR21 _  RR23 _  RR25 _  RFP        _         RILINK           _           RBLINK       _
-    RR33 _  RR35 _  RR37 _  RR39 _  RR41 _  RR43       _         RR45             _           RR47         _
-    RR49 _  RR51 _  RR53 _  RR55 _  RR57 _  RMHI       _    	   _               _           _           _
-];
-
-
-attach variables [ f32_A_ext5 ] [RR0 RR1 RR2 RR3 RR4 RR5 RR6 RR7 RR8 RR9 RR10 RR11 RR12 RR13 RR14 RR15 RR16 RR17 RR18 RR19 RR20 RR21 RR22 RR23 RR24 RR25 RGP RFP RSP RILINK RR30 RBLINK RR32 RR33 RR34
-								RR35 RR36 RR37 RR38 RR39 RR40 RR41 RR42 RR43 RR44 RR45 RR46 RR47 RR48 RR49 RR50 RR51 RR52 RR53 RR54 RR55 RR56 RR57 RMMID RMHI RR60_LP_COUNT _ _ _
-];
-                                  
-#f32_ext5_A_B_dst: f32_A_ext5   is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A_ext5                 									{ export f32_A_ext5; } 
-#f32_ext5_A_B_dst: value 	   is (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A_ext5=0b111110				 			[value=0;]		{ export *[const]:4 value;}
-#f32_ext5_A_B_dst: value        is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0b111 & f32_B7_b_0_2=0b110 	[value=0;]		{ export *[const]:4 value;}
-#f32_ext5_A_B_dst: f32_B0_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=0 & f32_B0_b_0_2                 				{ export f32_B0_b_0_2; }
-#f32_ext5_A_B_dst: f32_B1_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=1 & f32_B1_b_0_2                 				{ export f32_B1_b_0_2; }
-#f32_ext5_A_B_dst: f32_B1_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=1 & f32_B1_b_0_2                 				{ export f32_B1_b_0_2; }
-#f32_ext5_A_B_dst: f32_B1_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=1 & f32_B1_b_0_2                 				{ export f32_B1_b_0_2; }
-#f32_ext5_A_B_dst: f32_B1_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=1 & f32_B1_b_0_2                 				{ export f32_B1_b_0_2; }
-#f32_ext5_A_B_dst: f32_B2_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=2 & f32_B2_b_0_2                 				{ export f32_B2_b_0_2; }
-#f32_ext5_A_B_dst: f32_B3_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=3 & f32_B3_b_0_2                 				{ export f32_B3_b_0_2; }
-#f32_ext5_A_B_dst: f32_B4_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=4 & f32_B4_b_0_2                 				{ export f32_B4_b_0_2; }
-#f32_ext5_A_B_dst: f32_B5_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=5 & f32_B5_b_0_2                 				{ export f32_B5_b_0_2; }
-#f32_ext5_A_B_dst: f32_B6_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=6 & f32_B6_b_0_2                 				{ export f32_B6_b_0_2; }
-#f32_ext5_A_B_dst: f32_B7_b_0_2 is (f32_bits_22_23=0b10 | f32_bits_22_23=0b11) & f32_B_3_5=7 & f32_B7_b_0_2                 				{ export f32_B7_b_0_2; }
-
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-# p-code is not fully correct
-:MPYDU^f32_cc f32_A_ext5, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT5) & f32_ext_dop_i=0b011001 & f32_bit_F=0b0 & f32_cc & (f32_bits_22_23=0b00 | f32_bits_22_23=0b01) & f32_A_ext5) ... & f32_C_U6_S12_src & f32_B_src {
-  local val_b:8 = zext(f32_B_src);
-  local val_c:8 = zext(f32_C_U6_S12_src);
-
-  local mult:8  = val_b * val_c;
-
-  f32_A_ext5 = mult;
-}
 
 
 # VPACK2HL      a,b,c   00101bbb001010010BBBCCCCCCAAAAAA

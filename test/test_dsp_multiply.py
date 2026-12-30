@@ -61,6 +61,7 @@ class DspMultiplyTests(unittest.TestCase):
         low = product & MASK
         if destination:
             self.assertEqual(m.reg(destination), low)
+        self.assertEqual(m.reg('acc'), product & ((1 << 64) - 1))
         self.assertEqual(m.read_aux(0x580), low)
         self.assertEqual(m.read_aux(0x582), product >> 32 & MASK)
         self.assertEqual(m.read_aux(0x581), 0x22222222)
@@ -109,11 +110,11 @@ class DspMultiplyTests(unittest.TestCase):
 
     def test_aliases_and_null_destination(self):
         for unsigned in (False, True):
-            for dest in (1, 2, 62):
+            for dest in (1, 2, 58, 59, 62):
                 with self.subTest(unsigned=unsigned, dest=dest):
                     self.verify(instruction(unsigned, a=dest, flags=True),
                                 0x80000000, 3, unsigned, True, True,
-                                destination=None if dest == 62 else f'r{dest}')
+                                destination=None if dest >= 58 else f'r{dest}')
 
     def test_predicates(self):
         for unsigned in (False, True):

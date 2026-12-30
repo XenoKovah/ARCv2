@@ -8,6 +8,9 @@ Ghidra's `support/sleigh ARCv2.slaspec`, then run from the repository root:
 python test/test_semantics.py "$PWD"
 python test/test_dsp_multiply.py "$PWD"
 python test/test_hardware_loops.py "$PWD"
+python test/test_dsp_accumulate.py "$PWD"
+python test/test_accumulator_control.py "$PWD"
+python test/test_bit_branches.py "$PWD"
 ```
 
 The optional language-directory argument loads this checkout directly, so the
@@ -42,3 +45,26 @@ it; this test checks the final control flow instead of diagnostic text.
 Plain `PcodeEmulator` does not retain context commits at future addresses, which
 is why whole-loop tests use `EmulatorHelper` with a `ProgramDB`. No firmware,
 SDK, project-specific addresses or proprietary fixtures are required.
+
+`test_dsp_accumulate.py` checks MPYD/MPYDU register-pair writeback, MAC/MACU,
+MACD/MACDU and MACWHUL accumulation, signed/unsigned overflow, sticky flags,
+64/72-bit guard behavior, immediate and predicate forms, aliases and illegal
+register pairs. Core r58/r59 are the canonical little-endian accumulator;
+LR/SR at auxiliary 0x580/0x582 access the same values. Accumulator updates take
+precedence over destination writeback. The tests also cover SEXH_S and VREP2HL.
+The previous MPYDU-only RR register declarations used an incorrect stride and
+are replaced by correctly overlapping register-pair views.
+
+`test_accumulator_control.py` checks SETACC raw writes and all signed, unsigned
+and fractional initialization modes; ASLACC wide, single-lane and dual-lane
+shifts; both guard settings; preserved flags/status; shift boundaries and illegal
+operands. The `dspShiftLimited` context field selects the hardware build option:
+0 (default) models DSP_ACCSHIFT=full, with shifts clamped to +/-72; 1 models the
+limited +/-8 configuration. SETACC's fixed opcode bit 15 is checked separately
+from flag-update encodings. References: PRM pp. 1358, 1370, 1401-1404, 1525-1526,
+1534-1535, 1543-1544, 1567-1568, 1581-1588, 1695-1699 and 1834.
+
+`test_bit_branches.py` verifies that BBIT0/BBIT1 read their B operand, including
+a long immediate, rather than treating it as a writable destination. It checks
+register and immediate bit indices, instruction length, halfword alignment,
+preserved flags, and predicates captured before a delay slot changes the source.
