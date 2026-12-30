@@ -48,13 +48,15 @@ is why whole-loop tests use `EmulatorHelper` with a `ProgramDB`. No firmware,
 SDK, project-specific addresses or proprietary fixtures are required.
 
 `test_dsp_accumulate.py` checks MPYD/MPYDU register-pair writeback, MAC/MACU,
-MACD/MACDU and MACWHUL accumulation, signed/unsigned overflow, sticky flags,
+MACD/MACDU and MACWHL/MACWHUL accumulation, signed/unsigned overflow, sticky flags,
 64/72-bit guard behavior, immediate and predicate forms, aliases and illegal
 register pairs. Core r58/r59 are the canonical little-endian accumulator;
 LR/SR at auxiliary 0x580/0x582 access the same values. Accumulator updates take
 precedence over destination writeback. The tests also cover SEXH_S and VREP2HL.
 The previous MPYDU-only RR register declarations used an incorrect stride and
 are replaced by correctly overlapping register-pair views.
+MACWHL also has raw high-register encodings in a return delay slot and signed
+halfword boundary cases (PRM p. 1552).
 
 `test_accumulator_control.py` checks SETACC raw writes and all signed, unsigned
 and fractional initialization modes; ASLACC wide, single-lane and dual-lane

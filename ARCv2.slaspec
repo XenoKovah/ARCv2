@@ -4559,6 +4559,38 @@ macro STORE_DSP_SUM(result, guard_result) {
 <instruction_done>
 }
 
+:macwhl^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0x1d & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  if (f32_cc == 0) goto <instruction_done>;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+<instruction_done>
+}
+
+:macwhl^f32_cc^".f" dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0x1d & f32_bit_F=1 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
+  if (f32_cc == 0) goto <instruction_done>;
+  local b:8 = sext(f32_B_src);
+  local c:8 = sext(f32_C_U6_S12_src:2);
+  local product:8 = b * c;
+  local result:8;
+  local guard_result:1;
+  local negative:1;
+  local overflow:1;
+  ADD_DSP_PRODUCT(product, 1:1, result, guard_result, negative, overflow);
+  dsp_mul_dst = result:4;
+  STORE_DSP_SUM(result, guard_result);
+  V = V | overflow;
+  N = negative;
+<instruction_done>
+}
+
 :macwhul^f32_cc dsp_mul_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_EXT6) & f32_gen4_dop_i=0x1f & f32_bit_F=0 & f32_cc & dsp_mul_dst) ... & f32_C_U6_S12_src & f32_B_src {
   if (f32_cc == 0) goto <instruction_done>;
   local b:8 = zext(f32_B_src);
