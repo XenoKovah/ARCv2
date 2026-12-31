@@ -19,7 +19,7 @@
       <entry size="1" alignment="1" />
       <entry size="2" alignment="2" />
       <entry size="4" alignment="4" />
-      <entry size="8" alignment="8" />
+      <entry size="8" alignment="4" />
     </size_alignment_map>
   </data_organization>
   <global>
@@ -58,6 +58,11 @@
         <pentry minsize="1" maxsize="500" align="4">
           <addr offset="0" space="stack"/>
         </pentry>
+        <!-- Arguments occupy consecutive words, including odd/even pairs. -->
+        <rule>
+          <datatype name="any" minsize="5" maxsize="8"/>
+          <join align="false"/>
+        </rule>
       </input>
       <output>
         <pentry minsize="1" maxsize="4" extension="inttype">

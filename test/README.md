@@ -14,6 +14,7 @@ python test/test_bit_branches.py "$PWD"
 python test/test_predication_delay_slots.py "$PWD"
 python test/test_compact_multiply.py "$PWD"
 python test/test_bitfield_extract.py "$PWD"
+python test/test_calling_convention.py "$PWD"
 ```
 
 The optional language-directory argument loads this checkout directly, so the
@@ -93,3 +94,25 @@ destinations, operand aliases, arithmetic flags, and return delay slots.
 References: PRM pp. 827-828. C[4:0] selects the first bit; C[9:5]+1 selects the
 width. The s12 and conditional forms write B, including when their low opcode
 bits resemble a different destination or a null destination.
+
+`test_calling_convention.py` checks the base-case eight-register ABI using
+synthetic type lists and callback FunctionDefinitions: odd/even 64-bit starts,
+mixed narrow values and pointers, later parameters, typedefs, stack spills,
+return storage, and three callback shapes. The byte-level oracle is independent
+of the compiler-spec resource entries. It follows the
+[ARCv2 System V ABI](https://github.com/foss-for-mips-arc-processors/arc-ABI-manual/blob/master/ARCv2_rst/source/low_lvl.rst#argument-passing).
+The low word of an argument straddling register exhaustion belongs in r7 and
+the high word at entry SP+0; GCC's
+[`arc_arg_partial_bytes`](https://github.com/gcc-mirror/gcc/blob/master/gcc/config/arc/arc.cc)
+confirms partial-register arguments.
+
+The same ABI's scalar-type table requires four-byte alignment for 64-bit
+integers and doubles. The compiler spec uses that alignment, including when an
+argument is fully on the stack at SP+4 and when a narrow stack argument precedes
+it. The suite checks a synthetic struct containing a byte followed by a 64-bit
+integer, which places the integer at offset four and has size twelve. All
+boundary checks are required passing tests. The even/odd-pair compatibility
+convention and reduced-register builds are separate ABI variants; this change
+targets the default base-case convention. These tests cover scalar types up to
+eight bytes and pointers; they do not claim complete aggregate or varargs ABI
+coverage.
