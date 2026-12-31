@@ -12,6 +12,8 @@ python test/test_dsp_accumulate.py "$PWD"
 python test/test_accumulator_control.py "$PWD"
 python test/test_bit_branches.py "$PWD"
 python test/test_predication_delay_slots.py "$PWD"
+python test/test_compact_multiply.py "$PWD"
+python test/test_bitfield_extract.py "$PWD"
 ```
 
 The optional language-directory argument loads this checkout directly, so the
@@ -78,3 +80,16 @@ null destinations, compact NE instructions, long immediates, and delayed calls.
 A false predicate exits only that instruction's p-code; it must not jump past
 the enclosing transfer. The suite fails against the preceding implementation
 and verifies that both call targets and post-slot link addresses are retained.
+
+`test_compact_multiply.py` checks MPY_S, MPYW_S and MPYUW_S low-word results,
+signed and unsigned boundaries, ignored upper halfwords, every legal compact
+register combination and aliases, all arithmetic flag combinations, unchanged
+accumulator state, and return delay slots. References: PRM pp. 639, 656, 658,
+1579, 1604 and 1608.
+
+`test_bitfield_extract.py` checks every XBFU starting bit and width, ignored upper
+control bits, register/u6/s12/long-immediate forms, conditional execution, null
+destinations, operand aliases, arithmetic flags, and return delay slots.
+References: PRM pp. 827-828. C[4:0] selects the first bit; C[9:5]+1 selects the
+width. The s12 and conditional forms write B, including when their low opcode
+bits resemble a different destination or a null destination.

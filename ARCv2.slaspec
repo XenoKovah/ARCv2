@@ -2098,31 +2098,23 @@ with : F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b00000 {
   f16_b = f16_b_cp >> (f16_c[0,5]);
 }   
 
-:mpy_s f16_b, f16_b_cp, f16_c   is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01100 & f16_b & f16_b_cp & f16_c { 
-  local val_b:8 = sext(f16_b);
-  local val_c:8 = sext(f16_c);
-
-  local mult:8  = val_b * val_c;
-
-  f16_b = mult(4);
+:mpy_s f16_b, f16_b_cp, f16_c   is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01100 & f16_b & f16_b_cp & f16_c {
+  # PRM 6359-001 p. 1579: low 32 bits of the full-register product; flags unchanged.
+  f16_b = f16_b_cp * f16_c;
 }
 
-:mpyuw_s f16_b, f16_b_cp, f16_c is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01010 & f16_b & f16_b_cp & f16_c { 
-  local val_b:8 = zext(f16_b);
-  local val_c:8 = zext(f16_c);
-
-  local mult:8  = val_b * val_c;
-
-  f16_b = mult(4);
+:mpyuw_s f16_b, f16_b_cp, f16_c is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01010 & f16_b & f16_b_cp & f16_c {
+  # PRM p. 1604: only the low unsigned halfwords participate.
+  local val_b:4 = zext(f16_b_cp:2);
+  local val_c:4 = zext(f16_c:2);
+  f16_b = val_b * val_c;
 }
 
-:mpyw_s f16_b, f16_b_cp, f16_c  is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01001 & f16_b & f16_b_cp & f16_c { 
-  local val_b:8 = sext(f16_b);
-  local val_c:8 = sext(f16_c);
-
-  local mult:8  = val_b * val_c;
-
-  f16_b = mult(4);
+:mpyw_s f16_b, f16_b_cp, f16_c  is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b01001 & f16_b & f16_b_cp & f16_c {
+  # PRM p. 1608: sign-extend the low halfwords before multiplying.
+  local val_b:4 = sext(f16_b_cp:2);
+  local val_c:4 = sext(f16_c:2);
+  f16_b = val_b * val_c;
 }
 
 :neg_s f16_b, f16_c             is F16_MAJOR_OPCODE=$(F16_GEN_OP) & f16_gen_op_U=0b10011 & f16_b & f16_c { 
@@ -5654,36 +5646,22 @@ f32_aux_C_U6_S12_src: value is f32_gen4_dop_S_6_11 & f32_gen4_dop_S_5_0 & f32_bi
 # XBFU<.cc><.f> b,b,c   00100bbb11101101FBBBCCCCCC0QQQQQ
 # XBFU<.cc><.f> b,b,u6  00100bbb11101101FBBBuuuuuu1QQQQQ
 
-:xbfu^f32_cc f32_A_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_bit_F=0b0 & f32_cc & f32_A_dst) ... & f32_B_src & f32_C_U6_S12_src {
-	if (f32_cc == 0) goto <instruction_done>;
-	
-	local loc_M:4 = zext(f32_C_U6_S12_src[0,5]);
-	local loc_N:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
-	f32_A_dst = (f32_B_src >> loc_N) & ((1:4 << loc_M) - 1:4);
+:xbfu^f32_cc f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_bit_F=0b0 & f32_cc & f32_A_B_dst) ... & f32_B_src & f32_C_U6_S12_src {
+  if (f32_cc == 0) goto <instruction_done>;
+  # PRM pp. 827-828: C[4:0] is the first bit, C[9:5]+1 is the width.
+  local first:4 = zext(f32_C_U6_S12_src[0,5]);
+  local width:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
+  f32_A_B_dst = (f32_B_src >> first) & (0xffffffff:4 >> (32:4 - width));
 <instruction_done>
 }
 
-:xbfu^f32_cc^".f" f32_A_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_bit_F=0b1 & f32_cc & f32_A_dst) ... & f32_B_src & f32_C_U6_S12_src {
-	if (f32_cc == 0) goto <instruction_done>;
-	
-	local loc_M:4 = zext(f32_C_U6_S12_src[0,5]);
-	local loc_N:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
-	f32_A_dst = (f32_B_src >> loc_N) & ((1:4 << loc_M) - 1:4);
-
-  Z = (f32_A_dst == 0);
-<instruction_done>
-}
-
-
-:xbfu^f32_cc^f32_bit_F f32_A_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_A=0b111110 & f32_bit_F & f32_cc & f32_A_dst) ... & f32_B_src & f32_C_U6_S12_src {
-	if (f32_cc == 0) goto <instruction_done>;
-	
-	local loc_M:4 = zext(f32_C_U6_S12_src[0,5]);
-	local loc_N:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
-	local dest:4 = (f32_B_src >> loc_N) & ((1:4 << loc_M) - 1:4);
-  
-  if (f32_bit_F == 0:1) goto <instruction_done>;
-  Z = (dest == 0);
+:xbfu^f32_cc^".f" f32_A_B_dst, f32_B_src, f32_C_U6_S12_src is (F32_MAJOR_OPCODE=$(F32_GEN4) & f32_gen4_dop_i=0b101101 & f32_bit_F=0b1 & f32_cc & f32_A_B_dst) ... & f32_B_src & f32_C_U6_S12_src {
+  if (f32_cc == 0) goto <instruction_done>;
+  local first:4 = zext(f32_C_U6_S12_src[0,5]);
+  local width:4 = zext(f32_C_U6_S12_src[5,5]) + 1:4;
+  local result:4 = (f32_B_src >> first) & (0xffffffff:4 >> (32:4 - width));
+  f32_A_B_dst = result;
+  Z = (result == 0);
 <instruction_done>
 }
 
